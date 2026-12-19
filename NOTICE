@@ -1,0 +1,62 @@
+astrbot_plugin_dot 0.1.0 | Third-party notices
+
+Protocol reference: AndreLYL/wechat2dot (MIT)
+https://github.com/AndreLYL/wechat2dot/tree/e850872bb861e8e4242b2b99117597e8c2bbe052
+
+Changes: independent async HTTPX and WebSocket implementation of device
+login, room messaging and structured decisions, with explicit proxy support,
+private storage, SQLite reconciliation and AstrBot routing and administration.
+No upstream WeChat login, audio, tunnel, QR or Markdown filter is bundled.
+Beeper chatgpt-dots (AGPL-3.0) is a behavioral reference only. No AGPL
+source code is incorporated. See docs/THIRD_PARTY.md for scope and dependencies.
+
+The following LICENSE and NOTICE.txt are reproduced from wechat2dot.
+License paths inside its NOTICE.txt refer to the upstream tree, not this ZIP.
+
+MIT License
+
+Copyright (c) 2026 wechat2dot contributors
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+--- wechat2dot NOTICE.txt ---
+
+wechat2dot includes code and tests derived from:
+  cd233ljx/wechat-dot-bridge
+  https://github.com/cd233ljx/wechat-dot-bridge
+  Revision: 67c726e15ae2de8b60d293d6f5e81107bd0b6ebc
+  Copyright (c) 2026 cd233
+  License: MIT, preserved in licenses/upstream-bridge-MIT.txt
+
+The original bridge incorporates Tencent/openclaw-weixin protocol and media
+work and silk-wasm support. Their MIT notices are preserved under licenses/.
+Tencent reference revision: 24de5c9eb0dd5e595d7e2d090ed8a3f82870d42c;
+the Markdown filter is copied from that reference. The same file at Tencent
+revision ffc7ae1 (src/messaging/markdown-filter.ts) is the MIT source for
+wechat2dot/sync/markdown_filter.py. Its Git blob is
+52c1d4f00ec0e31862c0259b0e1ec3ec13c7d6c8. The optional audio helper
+uses silk-wasm 3.7.1. Runtime dependencies are installed separately with their
+distribution notices; FFmpeg is optional and is not bundled in this repository.
+OpenAI tunnel-client is a separate user-supplied official binary and is not
+bundled here. wechat2dot is an independent community project, not an official
+OpenAI or Tencent product.
+
+Native room protocol shapes and interoperability references: Johnnybyzhang/wecom-dot-bridge
+(MIT, see licenses/wecom-dot-bridge-MIT.txt) and beeper/chatgpt-dots (architecture
+and wire-format reference only). No Beeper source is incorporated.
