@@ -39,7 +39,11 @@ def test_distribution(tree):
         for name in archive.namelist():
             path = PurePosixPath(name)
             assert not path.is_absolute() and ".." not in path.parts and not re.search(r"[:\\]", name)
-            data = archive.read(name).decode()
+            raw = archive.read(name)
+            if name.endswith(".png"):
+                assert raw.startswith(b"\x89PNG\r\n\x1a\n"), name
+                continue
+            data = raw.decode()
             assert not re.search(r"NOT_FOR_DISTRIBUTION|private-body|FakeDot|MockTransport|"
                                  r"(?i:[a-z]:[\\/](?:Users|Codex)|/home/|/Users/|/mnt/)|"
                                  r"-----BEGIN .*PRIVATE KEY|://[^/\s:]+:[^/\s@]+@", data), name

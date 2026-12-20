@@ -1,10 +1,70 @@
-# Dot for AstrBot
+<p align="center">
+  <img src="logo.png" width="120" alt="astrbot_plugin_dot logo" />
+</p>
 
-[中文](README.md) · [User checks](USER_TEST.md) · [Protocol matrix](docs/PROTOCOL_MATRIX.md) · [Third-party notices](docs/THIRD_PARTY.md)
+<h1 align="center">Dot for AstrBot</h1>
+
+<p align="center">
+  <a href="README.md">中文</a> ·
+  <a href="USER_TEST.md">User checks</a> ·
+  <a href="docs/PROTOCOL_MATRIX.md">Protocol matrix</a> ·
+  <a href="docs/THIRD_PARTY.md">Third-party notices</a>
+</p>
 
 Connect your private WeChat, QQ and Lark conversations to one existing ChatGPT Dot. One owner uses one account and one selected Dot across multiple platform instances. The plugin relays messages and reconciles history. It does not manage AI context, serve a general model or handle group chats.
 
 **0.1.0 is a candidate for user testing.** The native client, management page, recovery and decision paths are implemented and tested offline with synthetic traffic. Real AstrBot integration, device login, platform delivery, proxy handshakes and each interaction type still need user checks. Proprietary media, form and picker formats are not fully verified. Use ChatGPT for unsupported requests. A successful API call does not prove delivery.
+
+## Architecture and key flows
+
+### 1. Overall architecture & multi-channel routing
+
+```mermaid
+flowchart LR
+  WX["WeChat DM<br/>(weixin_oc · direct)"] --> R["AstrBot DotPlugin<br/>Priority 10000"]
+  QQ["QQ DM<br/>(aiocqhttp · *dot / *zar)"] --> R
+  FS["Feishu/Lark DM<br/>(lark · string IDs)"] --> R
+
+  R -->|"Unmatched / Unbound"| OTHER["Existing AstrBot Plugins"]
+  R -->|"Matched + stop_event()"| SYNC["Routing & Sync Engine<br/>(SQLite WAL · cursors/queue/inbox)"]
+  WEB["3-Tab Notion WebUI<br/>(Dashboard Admin + Same-Origin)"] <--> SYNC
+
+  SYNC -->|"Native DotClient"| PROXY["Optional Proxy<br/>(HTTP/HTTPS/SOCKS5/SOCKS5H)"]
+  PROXY -->|"HTTPS + WebSocket"| DOT["Existing OpenAI Dot Room<br/>(Single Source of Context)"]
+```
+
+### 2. Inbound/outbound reliability & recovery
+
+```mermaid
+flowchart TD
+  IN["Verified Owner DM"] -->|"Persist request_id + sending"| SUB["Submit to Dot"]
+  SUB -->|"Ack"| LINK["Link room_messages"]
+  SUB -->|"Timeout / Crash"| LOOKUP["Read-only lookup by request_id"]
+  LOOKUP -->|"Found"| LINK
+  LOOKUP -->|"Not found"| IN_UNC["Keep uncertain<br/>Never re-run Dot"]
+
+  LIVE["Dot Live + Incremental Fetch"] -->|"Verify sender via room member table"| FILTER["Filter progress/deltas<br/>Evaluate assistant_only / full"]
+  FILTER -->|"Dedup & suppress source echo"| OUTQ["Persist pending → sending"]
+  OUTQ -->|"send_message returns True"| SENT["sent_called<br/>(API return only)"]
+  OUTQ -->|"Returns False / Invalid target"| FROZEN["failed_frozen<br/>Freeze channel for repair"]
+  OUTQ -->|"Timeout / Error / Restart"| OUT_UNC["uncertain inbox<br/>Excluded from bulk · manual confirm"]
+```
+
+### 3. D1 structured interaction once-only state machine
+
+```mermaid
+stateDiagram-v2
+  [*] --> open: Verified upstream structured event
+  open --> confirm_wait: MCP persistent scope (always) 60s 2nd confirm
+  confirm_wait --> submitting: Matching confirm nonce
+  confirm_wait --> open: Expired or cancelled (zero writes)
+  open --> submitting: Atomic transition (at most once)
+  submitting --> submitted: Upstream confirms applied
+  submitting --> uncertain: 401 / Timeout / Restart (never replayed)
+  uncertain --> closed_or_changed: Read-only refresh (never assumes success)
+  open --> closed: Handled elsewhere / Fingerprint changed
+  open --> expired: Expired or Dot switched
+```
 
 ## Installation and setup
 

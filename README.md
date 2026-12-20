@@ -1,10 +1,70 @@
-# Dot · AstrBot 私聊桥接
+<p align="center">
+  <img src="logo.png" width="120" alt="astrbot_plugin_dot logo" />
+</p>
 
-[English](README_EN.md) · [用户验收](USER_TEST.md) · [协议矩阵](docs/PROTOCOL_MATRIX.md) · [第三方声明](docs/THIRD_PARTY.md)
+<h1 align="center">Dot · AstrBot 私聊桥接</h1>
+
+<p align="center">
+  <a href="README_EN.md">English</a> ·
+  <a href="USER_TEST.md">用户验收</a> ·
+  <a href="docs/PROTOCOL_MATRIX.md">协议矩阵</a> ·
+  <a href="docs/THIRD_PARTY.md">第三方声明</a>
+</p>
 
 把本人的微信、QQ、飞书私聊接到一个已有的 ChatGPT Dot。一个主人、一个账号、一个选中的 Dot，可绑定多个平台实例。插件只转发通信、同步和关联消息，不维护 AI 上下文，不提供普通模型服务，不接群聊。
 
 **0.1.0 是待实测候选包。** 本地客户端、管理页、恢复和交互路径已实现，离线测试使用合成报文和替代的外部边界。真实宿主、设备授权、平台投递、代理及每类交互均待用户验证。专有附件、表单和选择器载荷并未全部证实；不能识别时回 ChatGPT 操作。详见协议矩阵，不把接口返回当作送达。
+
+## 架构与核心流程
+
+### 1. 整体架构与多渠道路由
+
+```mermaid
+flowchart LR
+  WX["微信私聊<br/>(weixin_oc · direct)"] --> R["AstrBot DotPlugin<br/>优先级 10000"]
+  QQ["QQ 私聊<br/>(aiocqhttp · *dot / *zar)"] --> R
+  FS["飞书单聊<br/>(lark · 字符串 ID)"] --> R
+
+  R -->|"未命中前缀/非绑定"| OTHER["原有 AstrBot 插件流程"]
+  R -->|"命中并 stop_event()"| SYNC["路由与同步引擎<br/>(SQLite WAL · 游标/队列/收件箱)"]
+  WEB["独立 WebUI 三标签页<br/>(Dashboard 管理员 + 同源校验)"] <--> SYNC
+
+  SYNC -->|"原生 DotClient"| PROXY["可选网络代理<br/>(HTTP/HTTPS/SOCKS5/SOCKS5H)"]
+  PROXY -->|"HTTPS + WebSocket"| DOT["已有 OpenAI Dot 主房间<br/>(唯一对话上下文)"]
+```
+
+### 2. 出入站可靠性与防重复状态
+
+```mermaid
+flowchart TD
+  IN["合法私聊入站"] -->|"持久化 request_id + sending"| SUB["提交至 Dot"]
+  SUB -->|"正常回执"| LINK["关联 room_messages"]
+  SUB -->|"超时/崩溃"| LOOKUP["按原 request_id 只读回查"]
+  LOOKUP -->|"命中"| LINK
+  LOOKUP -->|"未命中"| IN_UNC["保留 uncertain<br/>绝不新建请求重跑 Dot"]
+
+  LIVE["Dot 实时通知 + 增量校准"] -->|"按房间成员表核验发送者"| FILTER["过滤进度/增量<br/>按渠道求 assistant_only / full"]
+  FILTER -->|"去重并抑制原渠道回显"| OUTQ["持久化 pending → sending"]
+  OUTQ -->|"send_message 返回 True"| SENT["sent_called<br/>(仅记接口返回)"]
+  OUTQ -->|"返回 False / 地址无效"| FROZEN["failed_frozen<br/>冻结该渠道待修复"]
+  OUTQ -->|"超时/异常/重启残留"| OUT_UNC["uncertain 收件箱<br/>排除批量 · 仅单条确认补发"]
+```
+
+### 3. D1 结构化交互一次提交状态机
+
+```mermaid
+stateDiagram-v2
+  [*] --> open: 已校验上游结构化事件生成短编号
+  open --> confirm_wait: MCP 持久授权 (always) 需 60s 二次确认
+  confirm_wait --> submitting: 同渠道确认码校验通过
+  confirm_wait --> open: 超时或取消 (零写入)
+  open --> submitting: 原子状态切换 (并发最多一次)
+  submitting --> submitted: 上游明确返回 applied
+  submitting --> uncertain: 401 / 超时 / 提交中重启 (绝不重放)
+  uncertain --> closed_or_changed: 只读刷新发现远端已闭环 (不误报本次成功)
+  open --> closed: 其他端已处理 / 指纹变化 / 失效
+  open --> expired: 超过有效期或切换 Dot
+```
 
 ## 安装与首次连接
 

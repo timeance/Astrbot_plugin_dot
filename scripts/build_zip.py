@@ -9,7 +9,7 @@ ROOT = Path(__file__).resolve().parents[1]
 NAME = "astrbot_plugin_dot"
 VERSION = "0.1.0"
 FILES = (
-    "LICENSE", "NOTICE", "README.md", "README_EN.md", "USER_TEST.md",
+    "LICENSE", "NOTICE", "README.md", "README_EN.md", "USER_TEST.md", "logo.png",
     "metadata.yaml", "_conf_schema.json", "requirements.txt", "main.py",
     "docs/PROTOCOL_MATRIX.md", "docs/THIRD_PARTY.md",
     "views/dot/index.html", "views/dot/app.js", "views/dot/style.css",
@@ -39,7 +39,8 @@ def build(root=ROOT):
                 info = ZipInfo(f"{NAME}/{name}")  # fixed timestamp, independent of checkout
                 info.create_system = 3
                 info.external_attr = 0o100644 << 16
-                content = path.read_bytes().replace(b"\r\n", b"\n")
+                raw = path.read_bytes()
+                content = raw if path.suffix.lower() == ".png" else raw.replace(b"\r\n", b"\n")
                 archive.writestr(info, content, compress_type=ZIP_DEFLATED, compresslevel=9)
         temp.replace(target)
     finally:
