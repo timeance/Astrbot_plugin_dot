@@ -2,6 +2,8 @@ const tabs = ['连接与账号', '渠道与同步', '收件箱与诊断'];
 const themes = { host: '跟随宿主', dark: '深色', light: '浅色' };
 const modes = { assistant_only: '仅 Dot', full: '完整同步' };
 const triggers = { direct: '直通', prefix: '前缀' };
+const platformNames = { weixin_oc: '微信', aiocqhttp: 'QQ（OneBot v11）', lark: '飞书',
+  qq_official: 'QQ 官方机器人（WebSocket）', qq_official_webhook: 'QQ 官方机器人（Webhook）' };
 const fullNotice = '完整同步将显示本人今后从其他端发出的输入，不补抄历史。';
 const risk = '这条消息可能已发出。请先核对聊天记录，重复发送可能产生两条消息';
 const date = t => t ? new Date(t * 1000).toLocaleString('zh-CN', { hour12: false }) : '暂无记录';
@@ -319,7 +321,7 @@ export function mount(bridge) {
     const rooms = result?.rooms?.filter(r => r.id !== status.room_id);
     if (!rooms?.length) return;
     const s = status, choice = select(Object.fromEntries(rooms.map(r => [r.id, r.name + ' · ' + r.id])), rooms[0].id);
-    edit('选择 Dot', [note(roomNotice(result)), label('目标 Dot', choice), s.room_id && note(`将暂停转发并冻结旧队列（当前 ${s.pending} 段），取消附件等待和未决交互。请关闭转发、重新确认渠道后再开启并恢复。`)], async () => {
+    edit('选择 Dot', [note(roomNotice(result)), label('目标 Dot', choice), s.room_id && note(`将暂停转发并冻结旧队列（当前 ${s.pending} 段），取消附件等待和未决交互。重新绑定渠道后自动开启转发。`)], async () => {
       const result = await (s.room_id ? post('switch', { room_id: choice.value, previous_room: s.room_id, confirm: true }) :
         post('select', { room_id: choice.value }));
       return `已选择 Dot，冻结 ${result.frozen_count} 段`;
@@ -381,7 +383,7 @@ export function mount(bridge) {
     if (!channels.channels.length) list.append(text('还没有绑定私聊'));
     for (const c of channels.channels) {
       const reason = c.state !== 'active' ? '已冻结，请重新配对' : !s.listening ? '监听运行后可测试发送' : '';
-      list.append(group('article', '', node('h3', target(c)), text(`${c.adapter} · ${c.state === 'active' ? '已绑定' : '已冻结'}`),
+      list.append(group('article', '', node('h3', target(c)), text(`${platformNames[c.adapter] || c.adapter} · ${c.state === 'active' ? '已绑定' : '已冻结'}`),
         text('实际生效 · ' + settings(c)), c.hint && note(c.hint), reason && text(reason),
         line(button('编辑', () => configure(c)), button('测试发送', () => confirm('测试发送',
           `仅向 ${target(c)} 发送一条渠道测试消息。`, 'channels/test', { id: c.id, confirm: true }, r => results[r.state]), '', reason),
@@ -392,25 +394,64 @@ export function mount(bridge) {
     if (challenge && challenge.expires > now()) {
       pair.append(text(`平台实例 · ${challenge.platform_id}，有效至 ${date(challenge.expires)}`));
       if (challenge.state === 'review') {
-        pair.append(note('请核对本人身份 · ' + target(challenge)), button('确认绑定', () => confirm('确认本人私聊',
-          `${target(challenge)} 将绑定至 ${s.room_name || s.room_id}。同实例旧绑定会退役并冻结待发件，不会自动开启转发。`,
-          'pair/confirm', { id: challenge.id, review: challenge.review }), 'primary', s.relay_enabled ? '请先关闭转发' : ''));
+        const action = '确认绑定并开启转发';
+        const pause = s.relay_enabled && !s.paused ? '绑定期间会短暂停止监听。' : '';
+        pair.append(note('请核对本人身份 · ' + target(challenge)), button(action, () => edit('确认本人私聊', [
+          text(`${target(challenge)} 将绑定至 ${s.room_name || s.room_id}，默认同步策略：${modes[s.sync_mode]}。`),
+          note(`${pause}绑定成功后自动开启所有有效渠道的转发并解除暂停。同实例旧绑定将退役，待发件将冻结。`),
+          ...(s.sync_mode === 'full' ? [note(fullNotice)] : [])
+        ], async () => {
+          const result = await post('pair/confirm', { id: challenge.id, review: challenge.review, enable_relay: true });
+          if (!result.relay_enabled || result.relay_error) {
+            failure = true;
+            return '绑定已完成，转发设置未能确认。请在「连接与账号」核对转发开关，无需重新配对。';
+          }
+          return '已绑定，转发开关已开启。';
+        }, null, action), 'primary'));
       } else {
         pair.append(text('仅在本人私聊发送配对指令，再刷新核对身份。'),
-          pairing ? copy(pairing.command) : text('本页不再显示配对码。可取消后重新申请。'), button('刷新配对', refresh));
+          pairing ? copy(pairing.command) : text('本页不再显示配对码。可取消后重新申请。'), button('刷新配对', refresh),
+          text('若机器人回复普通聊天或刷新后仍在等待，请检查该私聊使用的「配置文件 → 插件 → 可用插件」是否包含 astrbot_plugin_dot。'));
       }
       pair.append(button('取消配对', () => run(async () => { await post('pair/cancel', { id: challenge.id }); })));
     } else {
-      pair.append(button('绑定渠道', () => {
-        const field = input();
-        field.maxLength = 256; field.required = true;
-        edit('绑定渠道', [label('平台实例 ID', field), text('限本人微信、QQ 或飞书私聊，配对码 5 分钟内有效。')], async () => {
-          pairing = await post('pair/start', { platform_id: field.value });
-        }, () => channels.challenge?.platform_id || '未配对', '发起配对', ' 请核对平台实例 ID。');
-      }, 'primary', s.room_id ? '' : '请先选择 Dot'));
+      pair.append(button('绑定渠道', pairEditor, 'primary', s.room_id ? '' : '请先选择 Dot'));
     }
-    if (!s.room_id || s.relay_enabled) pair.append(text(!s.room_id ? '请先选择 Dot' : '确认绑定前请先关闭转发。'));
+    if (!s.room_id) pair.append(text('请先选择 Dot'));
     panel.append(global, list, pair, section('补发与保留', text(limits(s.defaults)), button('修改补发参数', () => configure())));
+  }
+  function pairEditor() {
+    const platforms = channels.platforms || [];
+    const fields = [], field = input();
+    field.maxLength = 256;
+    field.required = true;
+    field.pattern = '[^:]+';
+    field.placeholder = '填写 /sid 返回的机器人 ID';
+    const manual = group('div', '', label('机器人 ID（平台实例 ID）', field));
+    let picker;
+    if (platforms.length) {
+      picker = select({ '': '请选择机器人' }, '');
+      const options = platforms.map(p => [p.platform_id, `${platformNames[p.adapter]} · ${p.platform_id}`]);
+      for (const [id, title] of [...options, [':manual', '手动输入机器人 ID']]) {
+        const option = node('option', title);
+        option.value = id;
+        picker.append(option);
+      }
+      picker.required = true;
+      picker.onchange = () => {
+        manual.hidden = field.disabled = picker.value !== ':manual';
+      };
+      picker.onchange();
+      fields.push(label('机器人（平台实例 ID）', picker));
+    } else {
+      fields.push(note('未找到可配对的机器人。请检查 AstrBot「机器人」中的连接状态，或手动输入。'));
+    }
+    fields.push(manual, text('私聊机器人发送 /sid，核对「机器人 ID」，不要填写 UID 或完整 UMO。'),
+      text('发起配对后，5 分钟内用本人账号将配对指令私发给该机器人。'));
+    edit('绑定渠道', fields, async () => {
+      const id = field.disabled ? picker.value : field.value.trim();
+      pairing = await post('pair/start', { platform_id: id });
+    }, () => channels.challenge?.platform_id || '未配对', '发起配对', ' 请核对机器人 ID 和连接状态。');
   }
   function inboxPage(panel) {
     const items = inbox.items.filter(i => i.expires > now());

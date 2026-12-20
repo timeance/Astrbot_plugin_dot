@@ -35,8 +35,8 @@ def image():
     return Image(file="base64://" + base64.b64encode(b"\x89PNG\r\n\x1a\nsample").decode())
 
 
-def qq(text, mid="11", parts=(), **kw):
-    event = Event(text, mid, platform="qq", sender="456", **kw)
+def qq(text, mid="11", parts=(), platform="qq", **kw):
+    event = Event(text, mid, platform=platform, sender="456", **kw)
     event.message_obj.message = list(parts)
     event.message_obj.raw_message = dict(
         post_type="message",
@@ -84,6 +84,104 @@ async def expand(a, bid=None, history=()):
         await a.api("sync", sync_mode="full")
     else:
         await a.api("channels/update", id=bid, settings={"sync_mode": "full"})
+
+
+async def test_pairing_lists_only_supported_ready_instances_and_rechecks_on_submit(app):
+    instances = app.context.instances
+    instances["测试机器人"] = NS(meta=lambda: NS(name="aiocqhttp", id="测试机器人"),
+                               bot=NS(_wsr_api_clients={"123": object()}))
+    instances["fs"] = NS(meta=lambda: NS(name="lark", id="fs"), appid="private-app-id")
+    instances["web"] = NS(meta=lambda: NS(name="webchat", id="web"), account_id="unused")
+    instances["offline"] = NS(meta=lambda: NS(name="weixin_oc", id="offline"), account_id=None)
+    app.context.platform_manager = NS(get_insts=lambda: [object(), *instances.values()])
+    assert (await app.api("channels"))["platforms"] == [
+        {"platform_id": "wx1", "adapter": "weixin_oc"},
+        {"platform_id": "wx2", "adapter": "weixin_oc"},
+        {"platform_id": "测试机器人", "adapter": "aiocqhttp"},
+        {"platform_id": "fs", "adapter": "lark"},
+    ]
+    instances["测试机器人"].bot._wsr_api_clients.clear()
+    await app.api("pair/start", 409, platform_id="测试机器人")
+    assert not (await app.api("channels"))["challenge"]
+    app.context.platform_manager.get_insts = lambda: None
+    assert (await app.api("channels"))["platforms"] == []
+    assert (await app.api("pair/start", platform_id="wx1"))["command"].startswith("/dot pair ")
+
+
+async def pair_and_listen(app, platform, factory):
+    start = await app.api("pair/start", platform_id=platform)
+    await app.p.on_private(factory(start["command"]))
+    review = (await app.api("channels"))["challenge"]
+    assert review["state"] == "review"
+    app.opened.clear()
+    app.net.responses.extend([rooms(), {"items": []}, {"items": []}, *app.startup()])
+    result = await app.api("pair/confirm", id=start["id"], review=review["review"], enable_relay=True)
+    assert result["relay_enabled"]
+    await asyncio.wait_for(app.opened.wait(), 2)
+
+
+async def test_wechat_then_onebot_live_pairing_and_bidirectional_dedup(app):
+    wxid, pid = "private-test@im.wechat", "测试助手"
+    app.context.instances["wx1"]._context_tokens = {wxid: "private-token"}
+    app.context.instances[pid] = NS(meta=lambda: NS(name="aiocqhttp", id=pid),
+                                    bot=NS(_wsr_api_clients={"123": object()}))
+
+    def wechat(text):
+        event = Event(text, mid="11", sender=wxid)
+        event.message_obj.raw_message.update(item_list=[{"type": 1, "text_item": {"text": text}}])
+        return event
+
+    def onebot(text):
+        return qq(text, platform=pid)
+
+    await pair_and_listen(app, "wx1", wechat)
+    await pair_and_listen(app, pid, onebot)
+    assert {c["platform_id"]: c["mode"] for c in app.p.sync.channels()} == {"wx1": "direct", pid: "prefix"}
+    ignored = onebot("普通消息")
+    await app.p.on_private(ignored)
+    assert not ignored.stopped
+    for factory, text, mid in [(wechat, "微信消息", "wx-msg"), (onebot, "*dot QQ消息", "qq-msg")]:
+        accept(app, mid)
+        await app.p.on_private(factory(text))
+        await app.p.on_private(factory(text))
+    assert [opts["json"]["content"]["text"] for method, _, opts in app.net.calls if method == "POST"] == [
+        "微信消息", "QQ消息"]
+    app.commit(reply("answer"))
+    await wait_for(lambda: len(app.context.sent) == 2)
+    assert set(app.context.sent) == {(f"wx1:FriendMessage:{wxid}", "answer"), (f"{pid}:FriendMessage:456", "answer")}
+
+
+@pytest.mark.parametrize("adapter", ["qq_official", "qq_official_webhook"])
+async def test_official_qq_c2c(app, adapter):
+    inst = NS(meta=lambda: NS(name=adapter, id="official"), appid="10101")
+    app.context.instances["official"] = inst
+    app.context.platform_manager = NS(get_insts=lambda: [inst])
+    assert (await app.api("channels"))["platforms"] == [{"platform_id": "official", "adapter": adapter}]
+
+    def c2c(text):
+        event = Event(text, mid="opaque-id", platform="official", sender="opaque-user")
+        event.message_obj.raw_message = NS(id="opaque-id", author=NS(user_openid="opaque-user"))
+        return event
+
+    await pair_and_listen(app, "official", c2c)
+    for override in ({"author": NS(id="guild-user")}, {"author": NS(user_openid="other")},
+                     {"group_openid": "group"}, {"id": "different"}):
+        event = c2c("*dot ignored")
+        vars(event.message_obj.raw_message).update(override)
+        await app.p.on_private(event)
+        assert not event.stopped
+    ordinary = c2c("ordinary")
+    await app.p.on_private(ordinary)
+    assert not ordinary.stopped
+    accept(app)
+    await app.p.on_private(c2c("!dot hello"))
+    assert app.net.calls[-1][2]["json"]["content"]["text"] == "hello"
+    app.commit(reply("answer"))
+    await wait_for(lambda: len(app.context.sent) == 1)
+    assert app.context.sent == [("official:FriendMessage:opaque-user", "answer")]
+    inst.appid = "20202"
+    await app.p.on_private(c2c("*dot changed"))
+    assert app.p.sync.channels()[0]["state"] == "frozen"
 
 
 async def test_t02_t03_concurrent_direct_and_unprefixed_quote(app):

@@ -32,7 +32,7 @@
 | `sync/relay.py` | W/S：来源三元组唯一；消息、分段发件和游标同事务提交。流式记录保留在下次读取窗口内。W 的 `content.elicitation` 按下方 D1 表解析，H 的 `kind`、`status`、`expires_at`、状态卡和主动消息分类待对照。普通聊天不生成审批 | T05、T07、T09a、T15，包含丢失提交响应、同文不同 ID、三次重启及触发器回滚 |
 | `Relay.deliver/drain` | A/S：每段最多 1500 字符，调用前提交 sending。True 仅为 sent_called；False 冻结，异常和残留 sending 待核实。H：按渠道每批取 24 小时内最新 20 条，7 天到期；默认未给有效期的操作提醒最多 5 分钟。只清理本地引用，不操作宿主文件 | T08、T09b，含平台调用后本地确认丢失、分段、过期、人工补发与换号 |
 | `check_target` | A：仅核对适配器当前账号、该私聊上下文是否存在、`_last_inbound_error` 的 getupdates 错误格式。匹配 errcode=-14 且账号和上下文清空才提示扫码。适配器可能迅速清空错误，证据缺失一律待诊断。未读取登录配置或持久化微信令牌 | T08 三分支及恢复，真实会话窗口和登录失效待测 |
-| `web/api.py` | S：切换 Dot 时停旧任务、退役旧绑定、冻结旧队列、取消附件等待并使旧交互失效。关闭转发后重新配对，再开启并恢复；不跨房间补发 | T14；管理页复验见 U10 |
+| `web/api.py` | S：切换 Dot 时停旧任务、退役旧绑定、冻结旧队列、取消附件等待并使旧交互失效。管理页重新配对并确认后自动开启并恢复；不跨房间补发 | T14；管理页复验见 U10 |
 
 ## C2 多渠道与代理
 
@@ -40,7 +40,8 @@
 
 | 路径 | 依据、实测边界与限制 | 离线复现 |
 |---|---|---|
-| `routing/channels.py`、`main.on_private` | A/S。微信、飞书默认直通；QQ 默认 `*dot`、`!dot`，只去掉完整前缀和一个空白字符。QQ 仅接受唯一可核验的反向 WebSocket 账号，依赖 `_wsr_api_clients`，多账号或字段不兼容时停止。前缀不控制出站 | T02–04：模拟 20000 和同级先注册者均已响应，`stop_event` 无法撤销；将其调到 9000 或同级后注册后，命中仅 Dot 响应，`*签到`、`*dotx` 走原流程。需用户核对宿主实际排序 |
+| `routing/channels.py`、`main.on_private` | A/S。微信、飞书默认直通；QQ 默认 `*dot`、`!dot`，只去掉完整前缀和一个空白字符。OneBot 仅接受唯一可核验的反向 WebSocket 账号，依赖 `_wsr_api_clients`，多账号或字段不兼容时停止。前缀不控制出站 | T02–04、`test_wechat_then_onebot_live_pairing_and_bidirectional_dedup`：模拟配对、去重、双端分发；`stop_event` 无法撤销先响应的插件。需核对会话可用插件和宿主实际排序 |
+| QQ 官方 `qq_official`、`qq_official_webhook` | 对照 AstrBot 4.30.0、4.30.5 的 QQ 官方适配器。绑定固定 `appid`，C2C 入站核对 `author.user_openid` 和 `id`，回传使用宿主私聊会话。 | `test_official_qq_c2c` 模拟两种接入的文本配对和收发，拒绝身份、消息编号不符和账号漂移。未实测腾讯平台权限、主动推送或附件。 |
 | `sync/relay.py`、SQLite v3 | S/H。扩至 full 前用旧策略对账，不回填。仅按成员、账号声明和作用域内请求/消息 ID 判源。缺失声明不推断外部本人。待核实项按原目标快照隔离，回查解除重叠后仅放行仍有权限的渠道；身份或映射冲突仅在 `inbox.reviews` 展示 ID 与复核结果，不自动转发。各渠道单独排队、限额、过期 | T05、T06、T08、T09a/b、T11、T14：双端并发、同文不同 ID、丢失回执、未知成员、卡住单端、不回显、审批提醒和状态过滤 |
 | `routing/media.py`、`DotClient.upload/download` | W/A/H。QQ `get_msg` 验证私聊、发送者、消息 ID 和附件类型数量。缺件停止；`attach` 60 秒一次。已有同绑定来源映射走 `reply_to.message_id`，宿主只返回布尔值时无法推断机器人下行平台消息 ID。只采用平台转写，不调用语音服务 | T10。原生 multipart `/messaging/rooms/{room}/files`；按 ID 取元数据，只从限定 HTTPS 主机下载，不带账号头、Cookie，不跟随重定向。合计最多 8 件、10 MiB；可通过适配器 `max_attachment_size`、`allowed_mime_types` 收紧（H，非保证存在的宿主字段）。检查文件签名或 UTF-8，不是恶意文件扫描。私有文件发送后删除，异常遗留 10 分钟后清理。QQ 非白名单资源、外部路径和未识别格式拒绝 |
 | 飞书 `lark` | A。仅 `p2p`，`open_id`、`chat_id`、`message_id` 全程字符串。始终投给原 `open_id` 私聊，由宿主按实例与 appid 查 `private_chat` 映射；插件不猜测 chat_id、不二次发送 | T10：模拟首次无映射且 open_id 失败，记 uncertain；已有映射时模拟适配器回退成功，记 sent_called。未执行真实飞书 SDK 或宿主回退逻辑 |
@@ -81,6 +82,6 @@ SQLite v4 在发件事务内按绑定分配 8 位十六进制编号，固定主�
 
 在仓库根目录使用 Windows 普通用户及支持 ACL 的本地卷，安装 `requirements.txt` 和测试用 `pytest`、`pytest-asyncio`、`PyYAML`。执行 `.venv\Scripts\python.exe -m pytest -v`。单独复测可加 `-k "t01 or t15"`。测试拦截 DNS 与真实连接，受限沙箱可能无法访问 Python 创建的私有目录。执行 `node --test tests/view.test.mjs` 检查样式约束和真实页面模块在模拟 DOM 与宿主桥接下的行为。真实宿主与视觉验收见 [USER_TEST.md](../USER_TEST.md)，尚未实测。
 
-管理页：管理员获取设备码，手动前往授权，返回检查授权，读取列表并确认 Dot。保持转发关闭，输入已登录的实例 ID，发起配对；仅在本人私聊发送完整指令，刷新配对并核对脱敏身份，确认后手动开启。先检查微信 `/dot status`、QQ `*dot status`，再发送唯一文本并核对两端回复。暂停后在 Dot 产生新回复，恢复并核对仅补发一次。诊断仅导出时间和预定义事件码。收件箱含私聊正文，切勿公开。退出仅清除本地授权，不代表上游授权已撤销。
+管理页：管理员获取设备码，手动前往授权，返回检查授权，读取列表并确认 Dot。选择已登录的实例，发起配对；仅在本人私聊发送完整指令，刷新配对并核对脱敏身份。`pair/confirm` 显式提交 `enable_relay: true` 时，绑定成功后解除暂停并开启转发；`relay_error` 表示绑定已提交但开关保存未确认。旧请求仍需关闭转发且只绑定。先检查微信 `/dot status`、QQ `*dot status`，再发送唯一文本并核对两端回复。暂停后在 Dot 产生新回复，恢复并核对仅补发一次。诊断仅导出时间和预定义事件码。收件箱含私聊正文，切勿公开。退出仅清除本地授权，不代表上游授权已撤销。
 
 卸载时先关闭转发，停止插件并确认任务退出；到账号安全设置检查并撤销授权。热重载不会清理数据。插件数据位于 `get_astrbot_plugin_data_path()/astrbot_plugin_dot/`，凭据为 `private/` 内受权限限制的明文文件，不在消息库或配置中。需要保留时只在停机后受限备份；确认永久删除时仅清除此插件专属目录（含 SQLite、WAL、SHM、锁及私有文件），并通过宿主删除本插件配置。不要删除共享插件数据根目录。遇不支持的数据库版本停止加载，不自动降级或重建。

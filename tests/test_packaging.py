@@ -9,6 +9,7 @@ from zipfile import ZipFile
 import pytest
 import yaml
 
+from routing.channels import SUPPORTED
 from scripts.build_zip import FILES, NAME, ROOT, VERSION, build
 
 
@@ -53,6 +54,11 @@ def test_distribution(tree):
 
         meta = yaml.safe_load(read("metadata.yaml"))
         assert meta["name"] == NAME and meta["version"] == VERSION
+        assert meta["category"] == "integration" and meta["short_desc"] and "Dot" in meta["tags"]
+        assert set(meta["support_platforms"]) == set(SUPPORTED) == {
+            "weixin_oc", "aiocqhttp", "qq_official", "qq_official_webhook", "lark"
+        }
+        assert meta["links"]["issues"] == meta["repo"] + "/issues"
         assert meta["views"] == [dict(name="dot", title="Openai Dot", target="plugin_page")]
         schema = json.loads(read("_conf_schema.json"))
         assert set(schema) == {"relay_enabled"} and schema["relay_enabled"]["default"] is False

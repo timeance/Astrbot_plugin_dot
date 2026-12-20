@@ -1,6 +1,10 @@
-import re
 import json
+import re
 from collections.abc import Mapping
+
+OFFICIAL_QQ = ("qq_official", "qq_official_webhook")
+QQ_ADAPTERS = ("aiocqhttp", *OFFICIAL_QQ)
+SUPPORTED = ("weixin_oc", *QQ_ADAPTERS, "lark")
 
 HINTS = {
     "context": "请在微信私聊中发一条消息，再尝试接收",
@@ -20,7 +24,7 @@ def adapter(context, platform):
     if not valid(platform) or ":" in platform:
         return None
     inst = context.get_platform_inst(platform)
-    if inst and inst.meta().id == platform and inst.meta().name in ("weixin_oc", "aiocqhttp", "lark"):
+    if inst and inst.meta().id == platform and inst.meta().name in SUPPORTED:
         return inst
 
 
@@ -32,6 +36,9 @@ def bot_id(inst):
             if value.isdecimal():
                 return value
         return None
+    if inst.meta().name in OFFICIAL_QQ:
+        appid = getattr(inst, "appid", None)
+        return str(appid) if type(appid) is int and appid > 0 else appid
     return getattr(inst, "appid" if inst.meta().name == "lark" else "account_id", None)
 
 
@@ -106,6 +113,20 @@ def identity(event, context):
             or str(raw.get("user_id")) != sender
             or str(raw.get("self_id")) != bot_id(inst)
             or sender == bot_id(inst)
+        ):
+            return None
+    elif inst.meta().name in OFFICIAL_QQ:
+        # AstrBot also marks guild DMs private. Only C2C messages use user_openid.
+        author = getattr(raw, "author", None)
+        mid = getattr(raw, "id", None)
+        if (
+            getattr(author, "user_openid", None) != sender
+            or getattr(author, "bot", False)
+            or getattr(raw, "group_openid", None)
+            or getattr(raw, "guild_id", None)
+            or getattr(raw, "channel_id", None)
+            or not valid(mid)
+            or mid != getattr(obj, "message_id", None)
         ):
             return None
     elif inst.meta().name == "lark":
