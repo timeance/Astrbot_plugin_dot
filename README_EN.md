@@ -64,10 +64,12 @@ Only `relay_enabled` (default `false`) appears in AstrBot's native plugin config
    - Click **Request Device Code**, sign in manually at the displayed URL, then click **Check Authorization**.
    - Select your existing Dot room and confirm.
 2. **Channels & Sync**:
-   - Sign in to your WeChat / QQ / Feishu adapter in AstrBot first.
-   - Keep forwarding off, start a pairing challenge for your platform instance ID, send the `/dot pair ...` code from your own DM within 5 minutes, and confirm the masked identity in the WebUI.
+   - Connect your bot in AstrBot. Check the target DM's profile and session overrides: `astrbot_plugin_dot` must be allowed there as well as enabled globally.
+   - Select the bot in the channel binding dialog. If it is missing, check its connection or send `/sid` in a DM and enter the **Bot ID** manually (not the UID or full UMO).
+   - Start pairing, send the generated `/dot pair ...` command to that bot in your own DM within 5 minutes, then refresh pairing and check the masked identity, target Dot and sync scope.
+   - Confirm binding and forwarding. The listener briefly stops during binding. Successful binding enables forwarding for all active channels and clears any pause.
    - Adjust per-channel trigger mode (`direct` / `prefix`) and sync mode (`assistant_only` / `full`).
-3. **Enable Forwarding**: Turn on forwarding in the first tab and use **Test Send** to verify delivery.
+3. **Verify Forwarding**: Once the listener is running, use **Test Send**. If binding succeeded but forwarding could not be confirmed, check the switch in the first tab without pairing again.
 
 ---
 
@@ -76,11 +78,12 @@ Only `relay_enabled` (default `false`) appears in AstrBot's native plugin config
 | Adapter | Default Mode | Behavior |
 | :--- | :--- | :--- |
 | WeChat `weixin_oc` | `direct` | Plain DMs go straight to Dot; use `/dot` for local commands. |
-| QQ `aiocqhttp` | `prefix` | Matches `*dot` or `!dot` followed by whitespace or end-of-message (`*dotx`, `*签到`, and unprefixed quotes pass through). |
+| QQ OneBot v11 `aiocqhttp` | `prefix` | Matches `*dot` or `!dot` followed by whitespace or end-of-message (`*dotx`, `*签到`, and unprefixed quotes pass through). |
+| QQ Official Bot `qq_official` / `qq_official_webhook` | `prefix` | WebSocket / Webhook C2C only. Same prefixes as OneBot. No groups or guild DMs. |
 | Feishu/Lark `lark` | `direct` | Owner DMs only; keeps string IDs intact. |
 
 - **Outbound sync**: Defaults to `assistant_only` (forwards final replies, proactive messages, and action cards; hides progress and streaming deltas). Enabling `full` on a channel forwards future owner messages from other endpoints without backfilling history or echoing back to the source.
-- **Attachments & quotes**: On QQ, quote an attachment in the same DM with `*dot`; if the quote cannot be read, send `*dot attach` and upload the original file within 60s. Supports PNG, JPEG, UTF-8 text, and PDF (up to 8 files / 10 MiB total, subject to stricter platform limits). Voice messages use platform-provided transcripts.
+- **Attachments & quotes**: On OneBot, quote an attachment in the same DM with `*dot`; if the quote cannot be read, send `*dot attach` and upload the original file within 60s. Supports PNG, JPEG, UTF-8 text, and PDF (up to 8 files / 10 MiB total, subject to stricter platform limits). Voice messages use platform-provided transcripts.
 
 > Replace `/dot` with your configured prefix on prefix channels (e.g. `*dot status`). `CODE` is the 8-character hex code from the card in that chat.
 

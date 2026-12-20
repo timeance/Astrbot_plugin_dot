@@ -95,6 +95,8 @@ class Management:
                                         if type(t) is int and code in CODES]}
             body = await request.json(default=None)
             expected = FIELDS.get(endpoint, set())
+            if endpoint == "pair/confirm" and isinstance(body, dict) and body.get("enable_relay") is True:
+                expected = expected | {"enable_relay"}
             if not isinstance(body, dict) or body.keys() != expected:
                 return 400, {"error": "invalid_request"}
             if endpoint == "device/cancel":
@@ -197,7 +199,16 @@ class Management:
         if endpoint == "pair/start":
             return 200, p.pair.start(body["platform_id"])
         if endpoint == "pair/confirm":
-            return 200, await p.pair.confirm(body["id"], body["review"])
+            enable = body.get("enable_relay") is True
+            result = await p.pair.confirm(body["id"], body["review"], enable_relay=enable)
+            if not enable:
+                return 200, result
+            if not p.enabled:
+                code, relay = await self.relay(True)
+                if code != 200:
+                    # Pairing already committed and consumed the one-time review.
+                    result["relay_error"] = relay["error"]
+            return 200, {**result, "relay_enabled": p.enabled}
         if endpoint == "pair/cancel":
             if type(body["id"]) is not int or not p.db.conn.execute(
                     "DELETE FROM pairing_challenges WHERE id=?", (body["id"],)).rowcount:

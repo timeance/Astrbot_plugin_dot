@@ -1,8 +1,9 @@
 import hashlib
-import secrets
 import json
+import secrets
+from contextlib import suppress
 
-from .channels import adapter, bot_id, owned, valid, HINTS
+from .channels import HINTS, QQ_ADAPTERS, adapter, bot_id, owned, valid
 
 
 def mask(value):
@@ -17,6 +18,21 @@ class Pairing:
     def __init__(self, plugin):
         self.p = plugin
         self.db = plugin.db
+
+    def platforms(self):
+        try:
+            instances = list(self.p.context.platform_manager.get_insts())
+        except (AttributeError, TypeError, RuntimeError):
+            # Manual pairing still works when the host cannot enumerate adapters.
+            return []
+        options = []
+        for inst in instances:
+            # One adapter may still be starting while others are ready.
+            with suppress(AttributeError, TypeError, RuntimeError):
+                meta = inst.meta()
+                if adapter(self.p.context, meta.id) is inst and valid(bot_id(inst)):
+                    options.append({"platform_id": meta.id, "adapter": meta.name})
+        return options
 
     def start(self, platform):
         binding = self.db.binding()
@@ -58,16 +74,16 @@ class Pairing:
                      "catchup_hours": r["catchup_hours"], "catchup_count": r["catchup_count"],
                      "retention_days": r["retention_days"]}
                     for r in (self.p.sync.channels() if self.db.binding() else [])]
-        return {"channels": channels, "challenge": challenge}
+        return {"channels": channels, "challenge": challenge, "platforms": self.platforms()}
 
-    async def confirm(self, cid, review):
+    async def confirm(self, cid, review, *, enable_relay=False):
         row = self.current()
         if (not row or row["state"] != "review" or type(cid) is not int or cid != row["id"]
                 or not isinstance(review, str) or not review.isascii()
                 or not secrets.compare_digest(row["review"], review)):
             raise ValueError()
         p = self.p
-        if p.enabled or p.waiter:
+        if p.waiter or (p.enabled and not enable_relay):
             raise ValueError()
         binding = self.db.binding()
         if not binding or (row["account_id"], row["room_id"]) != (binding[0], binding[2]):
@@ -75,12 +91,24 @@ class Pairing:
         if self.db.conn.execute("SELECT 1 FROM channel_bindings WHERE platform_id=? AND sender_id!=? "
                                 "AND state!='retired'", (row["platform_id"], row["sender_id"])).fetchone():
             raise ValueError()
+        # Stop only the listener, not the persisted switch. A failed bind must
+        # leave existing channels running unless they were already paused.
+        try:
+            if p.enabled:
+                await p.pause()
+            return await self._bind(row, binding, enable_relay)
+        finally:
+            if p.enabled:
+                p.resume()
+
+    async def _bind(self, row, binding, enable_relay):
+        p = self.p
         cursor, updates = await p.latest(binding)
         boundary = cursor.message_id
         with self.db.transaction() as db:
             inst = adapter(p.context, row["platform_id"])
             if (not inst or bot_id(inst) != row["bot_account"] or inst.meta().name != row["adapter"] or self.current() != row
-                    or binding != self.db.binding() or p.enabled):
+                    or binding != self.db.binding() or p.generation or p.waiter or not p.accepting):
                 raise ValueError()
             platform, sender = row["platform_id"], row["sender_id"]
             old = self.db.rows("SELECT * FROM channel_bindings WHERE platform_id=? AND state!='retired'",
@@ -94,7 +122,7 @@ class Pairing:
                 "INSERT INTO channel_bindings(account_id,room_id,platform_id,sender_id,target,generation,"
                 "state,bot_account,adapter,mode) VALUES(?,?,?,?,?,?,'active',?,?,?)",
                 (binding[0], binding[2], platform, sender, row["target"], generation, bot_id(inst),
-                 row["adapter"], "prefix" if row["adapter"] == "aiocqhttp" else "direct")).lastrowid
+                 row["adapter"], "prefix" if row["adapter"] in QQ_ADAPTERS else "direct")).lastrowid
             db.execute("UPDATE channel_bindings SET label_self=:label_self,catchup_hours=:catchup_hours,"
                        "catchup_count=:catchup_count,retention_days=:retention_days WHERE id=:id",
                        dict(p.sync.defaults(), id=channel))
@@ -103,5 +131,7 @@ class Pairing:
             if not db.execute("SELECT 1 FROM channel_bindings WHERE state!='retired' AND id!=?", (channel,)).fetchone():
                 self.db.put(p.cursor_key(binding), boundary or "")
             self.db.put("confirm_required", "0")
+            if enable_relay:
+                self.db.put("paused", "0")
             p.sync.commit(p.cursor_key(binding), cursor, updates)
         return {"binding_id": channel, "sender": mask(sender)}

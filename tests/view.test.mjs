@@ -222,11 +222,38 @@ test('device copy fallback reminds user and auto-polls every 30s until authorize
   assert.equal(writes.length, 2);
 });
 
+test('pairing offers explicit bot selection and manual fallback without submitting hidden values', async () => {
+  const { btn, modal, writes, bridge, data, submit } = await start({ status: { relay_enabled: false } });
+  data.channels.platforms = [{ platform_id: '123', adapter: 'weixin_oc' },
+    { platform_id: 'ws', adapter: 'qq_official' }, { platform_id: 'hook', adapter: 'qq_official_webhook' },
+    { platform_id: '测试机器人', adapter: 'aiocqhttp' }, { platform_id: xss, adapter: 'lark' }];
+  await btn('渠道与同步').click();
+  btn('绑定渠道').click();
+  const picker = modal.all().find(e => e.tag === 'select'), field = modal.all().find(e => e.tag === 'input');
+  assert.deepEqual(picker.children.map(o => o.textContent),
+    ['请选择机器人', '微信 · 123', 'QQ 官方机器人（WebSocket） · ws', 'QQ 官方机器人（Webhook） · hook',
+      'QQ（OneBot v11） · 测试机器人', '飞书 · ' + xss, '手动输入机器人 ID']);
+  assert.equal(picker.value, '');
+  assert.ok(picker.required && field.disabled && !modal.all().some(e => e.tag === 'img'));
+  picker.value = ':manual'; picker.onchange();
+  assert.equal(field.disabled, false);
+  field.value = ' wx2 ';
+  bridge.reply = () => { throw new Error('409'); };
+  await submit();
+  assert.deepEqual(writes[0], ['pair/start', { platform_id: 'wx2' }]);
+  picker.value = '测试机器人'; picker.onchange();
+  assert.ok(field.disabled);
+  bridge.reply = () => ({});
+  await submit();
+  assert.deepEqual(writes[1], ['pair/start', { platform_id: '测试机器人' }]);
+});
+
 test('pairing clears command at review and binds only after human confirmation', async t => {
   t.mock.timers.enable({ apis: ['setTimeout'] });
   const { btn, modal, bridge, writes, data, submit, item, page } = await start({ status: { relay_enabled: false } });
   await btn('渠道与同步').click();
   btn('绑定渠道').click();
+  assert.match(modal.textContent, /未找到可配对.*\/sid.*机器人 ID.*UID.*UMO/);
   modal.all().find(e => e.tag === 'input').value = 'wx';
   bridge.reply = path => {
     if (path === 'pair/start') {
@@ -234,15 +261,43 @@ test('pairing clears command at review and binds only after human confirmation',
       return { id: 5, command: '/dot pair TEMP', expires: item.expires };
     }
     data.channels.challenge = null;
-    return {};
+    data.channels.challenge = null;
+    data.status.relay_enabled = true;
+    return { relay_enabled: true };
   };
   await submit(); assert.match(page.textContent, /TEMP/);
+  assert.match(page.textContent, /可用插件.*astrbot_plugin_dot/);
   Object.assign(data.channels.challenge, { state: 'review', sender: '***123', review: 'opaque' });
   await btn('刷新配对').click();
-  assert.doesNotMatch(page.textContent, /TEMP|opaque/);
-  btn('确认绑定').click(); assert.match(modal.textContent, /wx · \*\*\*123/);
+  assert.doesNotMatch(page.textContent, /TEMP|opaque|可用插件/);
+  btn('确认绑定并开启转发').click(); assert.match(modal.textContent, /wx · \*\*\*123.*所有有效渠道/);
   assert.deepEqual(writes, [['pair/start', { platform_id: 'wx' }]]);
-  await submit(); assert.deepEqual(writes[1], ['pair/confirm', { id: 5, review: 'opaque' }]);
+  await submit(); assert.deepEqual(writes[1], ['pair/confirm', { id: 5, review: 'opaque', enable_relay: true }]);
+  assert.match(page.textContent, /转发开关已开启/);
+});
+
+test('active relay allows pairing in one request and reports partial success without retrying pairing', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const { btn, modal, bridge, writes, data, submit, item, page } = await start();
+  data.channels.challenge = { id: 7, platform_id: 'wx', state: 'review', sender: '***456',
+    review: 'opaque', expires: item.expires };
+  await btn('渠道与同步').click();
+  assert.doesNotMatch(page.textContent, /请先关闭转发/);
+  btn('确认绑定并开启转发').click();
+  assert.match(modal.textContent, /短暂停止监听/);
+  btn('取消').click();
+  assert.equal(writes.length, 0);
+  btn('确认绑定并开启转发').click();
+  bridge.reply = () => {
+    data.channels.challenge = null;
+    data.status.relay_enabled = false;
+    return { relay_enabled: false, relay_error: 'save_failed' };
+  };
+  await submit();
+  assert.deepEqual(writes, [['pair/confirm', { id: 7, review: 'opaque', enable_relay: true }]]);
+  assert.ok(!modal.open);
+  assert.match(page.textContent, /绑定已完成.*无需重新配对/);
+  assert.doesNotMatch(page.textContent, /转发开关已开启/);
 });
 
 test('first selection explains empty results, retries and confirms a verified primary', async () => {

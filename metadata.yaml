@@ -1,9 +1,27 @@
 name: astrbot_plugin_dot
 display_name: Openai Dot
-version: 0.1.0
-desc: 连接已有 Dot 的非官方私聊转发插件
+version: "0.1.0"
+short_desc: 通过个人微信、QQ 官方机器人、OneBot 或飞书私聊已有的 ChatGPT Dot。
+desc: 将本人私聊转发到已有的 ChatGPT Dot 对话，并将 Dot 回复同步到已绑定的渠道。支持独立管理页、私聊配对、前缀触发、附件和收件箱。非官方插件，不处理群聊。
 author: astrbot_plugin_dot contributors
 repo: "https://github.com/timeance/Astrbot_plugin_dot"
+category: integration
+tags:
+  - ChatGPT
+  - Dot
+  - 私聊转发
+  - 消息同步
+  - OneBot
+support_platforms:
+  - weixin_oc
+  - aiocqhttp
+  - qq_official
+  - qq_official_webhook
+  - lark
+links:
+  homepage: "https://github.com/timeance/Astrbot_plugin_dot"
+  documentation: "https://github.com/timeance/Astrbot_plugin_dot#readme"
+  issues: "https://github.com/timeance/Astrbot_plugin_dot/issues"
 astrbot_version: ">=4.30.0"
 views:
   - name: dot

@@ -175,7 +175,7 @@ async def test_t01_pair_and_manual_write_guards(app, prefix):
     challenge = await app.api("pair/start", platform_id="wx1")
     await app.api("pair/cancel", id=challenge["id"])
     await app.p.on_private(Event(challenge["command"]))
-    assert (await app.api("channels")) == {"channels": [], "challenge": None}
+    assert (await app.api("channels")) == {"channels": [], "challenge": None, "platforms": []}
 
 
 async def test_t02_challenge_scope_ttl_review_and_single_owner(app):
@@ -197,6 +197,64 @@ async def test_t02_challenge_scope_ttl_review_and_single_owner(app):
     await app.api("pair/confirm", 409, id=start["id"], review="forged")
     await app.api("pair/confirm", 409, id=start["id"], review=view["challenge"]["review"])
     assert app.p.sync.channels()[0]["sender_id"] == OWNER
+
+
+async def reviewed_pair(app, platform=PLATFORM):
+    start = await app.api("pair/start", platform_id=platform)
+    await app.p.on_private(Event(start["command"], platform=platform))
+    challenge = (await app.api("channels"))["challenge"]
+    return {"id": start["id"], "review": challenge["review"], "enable_relay": True}
+
+
+@pytest.mark.parametrize("initial", ["off", "running", "paused"])
+async def test_confirm_and_enable_relay(app, initial):
+    if initial != "off":
+        await app.pair()
+        await app.enable()
+        if initial == "paused":
+            await app.api("pause")
+    body = await reviewed_pair(app, "wx2")
+    generation = app.p.generation
+    await app.api("pair/confirm", 400, **dict(body, enable_relay=1))
+    await app.api("pair/confirm", 409, **dict(body, review="forged"))
+    assert app.p.generation == generation
+    app.opened.clear()
+    app.net.responses.extend([rooms(), {"items": []}, {"items": []}, *app.startup()])
+    result = await app.api("pair/confirm", **body)
+    assert result["relay_enabled"] and "relay_error" not in result
+    await asyncio.wait_for(app.opened.wait(), 2)
+    assert json.loads(app.config.config_path.read_bytes())["relay_enabled"] is True
+    status = await app.api("status")
+    assert status["listening"] and not status["paused"]
+    assert status["channel_count"] == (1 if initial == "off" else 2)
+    assert not app.net.responses
+    current = app.p.generation
+    await app.api("pair/confirm", 409, **body)
+    assert app.p.generation == current and current != generation
+
+
+async def test_confirm_failure_restores_existing_listener(app):
+    await app.pair()
+    await app.enable()
+    body = await reviewed_pair(app, "wx2")
+    app.opened.clear()
+    app.net.responses.extend([OSError("offline"), *app.startup()])
+    await app.api("pair/confirm", 409, **body)
+    await asyncio.wait_for(app.opened.wait(), 2)
+    assert app.p.ready and app.p.enabled
+    assert [c["platform_id"] for c in app.p.sync.channels()] == [PLATFORM]
+    assert (await app.api("channels"))["challenge"]["review"] == body["review"]
+
+
+async def test_confirm_reports_saved_binding_when_relay_save_fails(app):
+    body = await reviewed_pair(app)
+    app.net.responses.extend([rooms(), {"items": []}, {"items": []}])
+    app.config.saved = OSError("read-only")
+    result = await app.api("pair/confirm", **body)
+    assert result["relay_error"] == "save_failed" and not result["relay_enabled"]
+    assert not app.p.generation and not app.p.enabled
+    view = await app.api("channels")
+    assert view["challenge"] is None and view["channels"][0]["id"] == result["binding_id"]
 
 
 async def test_t02_identity_and_command_isolation(app):
