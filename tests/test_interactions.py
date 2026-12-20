@@ -346,7 +346,7 @@ async def test_t12_two_channels_race_identity_and_replay(app):
         return httpx.Response(200, json={"status": "applied"})
 
     app.net.responses.extend([details(row), apply])
-    await asyncio.gather(app.p.on_private(Event("/dot approve " + a)), app.p.on_private(qq("/dot deny " + b)))
+    await asyncio.gather(app.p.on_private(Event("/dot approve " + a)), app.p.on_private(qq("!dot deny " + b)))
     assert len(posts(app)) == 1 and app.sql("SELECT DISTINCT state FROM interactions").fetchall() == [
         ("submitted",)
     ]
@@ -493,7 +493,7 @@ async def test_t13_qq_answer_raw_command_text(app):
     row = card("text")
     code = (await setup(app, row, True))["qq"]
     raw = " 中文\n*dot approve 12345678\n/dot status  "
-    event = qq("/dot answer " + code + " " + raw)
+    event = qq("!dot answer " + code + " " + raw)
     app.net.responses.extend([details(row), {"status": "applied"}])
     await app.p.on_private(event)
     assert event.stopped and len(posts(app)) == 1
