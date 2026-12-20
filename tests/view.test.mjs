@@ -92,10 +92,10 @@ test('real tab renderer, keyboard, untrusted text, settings and prefix gating', 
   assert.equal(document.activeElement.textContent, '连接与账号');
 });
 
-test('proxy failure retains masked draft, dirty cancellation, explicit retry and 403 on later read', async () => {
+test('proxy failure retains draft, dirty cancellation, explicit retry and 403 on later read', async () => {
   const { page, btn, bridge, writes, modal, status, submit } = await start({ status: { proxy_url: 'http://***@old:90' } });
   btn('配置代理').click();
-  const field = modal.all().find(el => el.type === 'password');
+  const field = modal.all().find(el => el.type === 'text');
   assert.equal(field.value, '');
   field.value = 'socks5h://user:secret@localhost:1080';
   modal.children[0].oninput();

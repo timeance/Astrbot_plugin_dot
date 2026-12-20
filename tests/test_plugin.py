@@ -83,6 +83,25 @@ async def test_t01_both_registered_routes(plugin, monkeypatch, prefix):
     assert (await plugin.management.dispatch(request("device/cancel", {}, prefix=prefix), "device/cancel"))[1] == {"state": "cancelled"}
     assert not plugin.enabled and not plugin.db.binding()
 
+    # Reverse-proxied HTTPS Dashboard writes succeed with X-Forwarded-* or explicit same-origin Bearer
+    proxied = request("device/cancel", {}, prefix=prefix)
+    proxied.headers.update({"Host": "127.0.0.1:6185", "X-Forwarded-Proto": "https",
+                            "X-Forwarded-Host": "bot.example.com", "Origin": "https://bot.example.com"})
+    assert (await plugin.management.dispatch(proxied, "device/cancel"))[0] == 200
+    bare_proxy = request("device/cancel", {}, prefix=prefix)
+    bare_proxy.headers.update({"Host": "127.0.0.1:6185", "Origin": "https://bot.example.com",
+                               "Referer": "https://bot.example.com/extensions",
+                               "Sec-Fetch-Site": "same-origin", "Authorization": "Bearer jwt-token"})
+    assert (await plugin.management.dispatch(bare_proxy, "device/cancel"))[0] == 200
+    # Cross-site or null origin is still rejected even with Bearer Authorization
+    for bad_headers in (
+        {"Sec-Fetch-Site": "cross-site", "Origin": "https://evil.example", "Authorization": "Bearer jwt-token"},
+        {"Sec-Fetch-Site": "same-origin", "Origin": "null", "Authorization": "Bearer jwt-token"},
+    ):
+        bad = request("device/cancel", {}, prefix=prefix)
+        bad.headers.update(bad_headers)
+        assert (await plugin.management.dispatch(bad, "device/cancel"))[0] == 403
+
 
 @pytest.mark.parametrize("prefix", PREFIXES)
 async def test_t01_config_commit_conflict_exception(plugin, config, prefix):
