@@ -239,10 +239,10 @@ export function mount(bridge) {
       section('同步记录', text(`最近同步 · ${date(s.last_sync)}`), text(`待处理 ${s.pending} 段 · 上次切换冻结 ${s.frozen_count} 段`)));
   }
   function proxyEditor() {
-    const field = input('', 'password');
+    const field = input('', 'text');
     field.placeholder = '协议://主机:端口';
     field.maxLength = 2048;
-    field.autocomplete = 'new-password';
+    field.autocomplete = 'off';
     edit('配置代理', [label('代理地址', field), text('HTTP、HTTPS、SOCKS5 或 SOCKS5H，必须指定端口。留空直连，保存后重建连接。')], async () => {
       const value = field.value;
       if (value && !/^(https?|socks5h?):\/\/[^\s/?#]+:\d+\/?$/i.test(value)) throw new Error();
