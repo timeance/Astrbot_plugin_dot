@@ -47,16 +47,15 @@ async function start(options = {}) {
   return { page, modal, btn, bridge, writes, data, submit, status, all, item };
 }
 
-test('scoped Notion tokens, no remote or unsafe rendering, motion and shadow restrictions', () => {
+test('scoped dark theme tokens, host variable fallback, no remote or unsafe rendering', () => {
   const css = file('style.css'), html = file('index.html'), app = file('app.js');
-  for (const token of ['--color-ink: #37352f', '--color-paper: #f7f6f3', '--color-hover-grey: #efedea',
-    '--color-hairline: #e9e7e4', '--color-link-blue: #2eaadc', '--color-marker-red: #eb5757',
-    '--surface-white-page: #ffffff', '--page-max-width: 708px', '--section-gap: 48px', '--element-gap: 8px',
-    'prefers-reduced-motion: reduce', 'overflow-wrap: anywhere', 'clamp(24px, 6%, 96px)', '#e3e1db']) assert.ok(css.includes(token), token);
-  assert.equal(css.split('}')[0].match(/--[\w-]+:/g).length, 46);
+  for (const token of ['--fallback-bg: #0B1120', '--fallback-surface: #121B30', '--fallback-accent: #8AB4F8',
+    '--astrbot-color-background', 'data-theme="light"', 'data-theme-mode="host"',
+    'prefers-reduced-motion: reduce', 'overflow-wrap: anywhere']) assert.ok(css.includes(token), token);
+  assert.ok(html.includes('data-theme="dark"') && html.includes('Openai Dot'));
   assert.doesNotMatch(css, /@import|@font-face|url\(|gradient|translate|scale\(|transform|animation|transition:\s*all/i);
   assert.equal(css.match(/shadow:/g).length, 1);
-  assert.match(css, /#dot dialog\s*\{[^}]*box-shadow: 0 8px 24px rgba\(15,15,15,0.12\)/);
+  assert.match(css, /#dot dialog\s*\{[^}]*box-shadow:/);
   assert.doesNotMatch(html, /<img|https?:|<iframe/i);
   assert.doesNotMatch(html + app, /innerHTML|outerHTML|insertAdjacentHTML|document.write|window.open|eval\(/);
 });
@@ -136,7 +135,7 @@ test('uncertain excluded from bulk, single risk and target, cancel sends nothing
   btn('批量删除').click(); btn('取消').click(); assert.equal(writes.length, 0);
   btn('批量补发').click(); bridge.reply = () => ({ results: [{ id: 1, state: 'sent_called' }] });
   await submit(); assert.deepEqual(writes, [['inbox/batch', { ids: [1], action: 'resend', confirm: true }]]);
-  const filter = page.all().filter(el => el.tag === 'select')[1];
+  const filter = page.all().filter(el => el.tag === 'select').at(-1);
   filter.value = 'uncertain'; filter.onchange(); assert.ok(!page.all().some(el => el.type === 'checkbox'));
   btn('确认补发').click();
   assert.match(modal.textContent, /这条消息可能已发出。请先核对聊天记录，重复发送可能产生两条消息/);

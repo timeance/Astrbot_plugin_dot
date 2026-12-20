@@ -56,7 +56,7 @@ const results = { manual: '附件暂不可用，仍需人工处理', sent_called
 
 export function mount(bridge) {
   const page = document.getElementById('page'), dialog = document.getElementById('review');
-  let tab = 0, busy = false, dirty = false, forbidden = false, timer, device, pairing;
+  let tab = 0, busy = false, dirty = false, forbidden = false, timer, device, pairing, theme = 'dark';
   let status, channels, inbox, interactions, events, offset, notice = '', failure = false;
   let filterChannel = '', filterState = '';
   const now = () => (Date.now() - offset) / 1000;
@@ -431,10 +431,24 @@ export function mount(bridge) {
     const s = status;
     const auth = { ready: '已登录', missing: '未登录', reauth_required: '需重新授权' };
     const state = s.blocked ? '访问质询，已停止请求' : s.paused ? '已暂停' : s.listening ? '监听中' : '未监听';
-    const header = group('header', '', node('h1', 'Dot'), line(node('span', `${auth[s.credential] || '账号待核实'} · ${state}`, 'pill label'),
-      text('最近同步 · ' + date(s.last_sync)), button('刷新状态', refresh)));
+    const themePicker = select({ dark: '深色', light: '浅色', host: '跟随宿主' }, theme);
+    themePicker.className = 'theme-select';
+    attr(themePicker, 'aria-label', '界面主题');
+    themePicker.onchange = () => {
+      theme = themePicker.value;
+      const root = document.documentElement;
+      if (root?.setAttribute) {
+        if (theme === 'host') { root.setAttribute('data-theme-mode', 'host'); root.setAttribute('data-theme', 'dark'); }
+        else { root.removeAttribute?.('data-theme-mode'); root.setAttribute('data-theme', theme); }
+      }
+    };
+    const header = group('header', '',
+      node('span', 'ASTRBOT EXTENSION', 'eyebrow'),
+      group('div', 'line header-top', node('h1', 'Openai Dot'), group('label', 'line label', node('span', '主题'), themePicker)),
+      line(node('span', `${auth[s.credential] || '账号待核实'} · ${state}`, 'pill label'),
+        text('最近同步 · ' + date(s.last_sync)), button('刷新状态', refresh)));
     const nav = group('div', 'line tabs');
-    attr(nav, 'role', 'tablist'); attr(nav, 'aria-label', 'Dot 管理');
+    attr(nav, 'role', 'tablist'); attr(nav, 'aria-label', 'Openai Dot 管理');
     const message = node('p', notice, failure ? 'error' : '');
     message.id = 'notice'; message.tabIndex = -1; attr(message, 'role', failure ? 'alert' : 'status');
     const panels = [];
