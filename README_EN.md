@@ -22,7 +22,7 @@
 `astrbot_plugin_dot` is a private-chat relay plugin for AstrBot v4.30.0+. It connects your WeChat, QQ, and Feishu/Lark DMs to **one existing ChatGPT Dot conversation**.
 
 - **Pure relay & sync**: All conversation context stays in Dot. The plugin does not call general LLMs, inject personas/history, or handle group chats.
-- **Multi-channel coexistence**: WeChat defaults to `direct`, QQ defaults to strict prefixes (`*dot` / `*zar`) so unmatched messages keep flowing to your existing AstrBot plugins, and Feishu/Lark shares the same channel abstraction.
+- **Multi-channel coexistence**: WeChat defaults to `direct`, QQ defaults to strict prefixes (`*dot` / `!dot`, customizable) so unmatched messages keep flowing to your existing AstrBot plugins, and Feishu/Lark shares the same channel abstraction.
 - **Structured interactions (D1)**: Supports binary confirmations, Codex MCP tool approvals (with 2nd confirmation for persistent scopes), single-select forms, `option_picker`, multi-select, and free-text inputs.
 - **Dedicated Notion-style WebUI**: Native config keeps only the `relay_enabled` toggle. Login, channels, proxy, inbox, and diagnostics live in a light 3-tab AstrBot plugin page.
 - **Built-in proxy support**: Supports HTTP, HTTPS, SOCKS5, and SOCKS5H proxies for both Dot HTTP requests and WebSocket live updates.
@@ -76,7 +76,7 @@ Only `relay_enabled` (default `false`) appears in AstrBot's native plugin config
 | Adapter | Default Mode | Behavior |
 | :--- | :--- | :--- |
 | WeChat `weixin_oc` | `direct` | Plain DMs go straight to Dot; use `/dot` for local commands. |
-| QQ `aiocqhttp` | `prefix` | Matches `*dot` or `*zar` followed by whitespace or end-of-message (`*dotx`, `*签到`, and unprefixed quotes pass through). |
+| QQ `aiocqhttp` | `prefix` | Matches `*dot` or `!dot` followed by whitespace or end-of-message (`*dotx`, `*签到`, and unprefixed quotes pass through). |
 | Feishu/Lark `lark` | `direct` | Owner DMs only; keeps string IDs intact. |
 
 - **Outbound sync**: Defaults to `assistant_only` (forwards final replies, proactive messages, and action cards; hides progress and streaming deltas). Enabling `full` on a channel forwards future owner messages from other endpoints without backfilling history or echoing back to the source.
