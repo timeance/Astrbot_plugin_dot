@@ -1,0 +1,11 @@
+name: astrbot_plugin_dot
+display_name: Dot
+version: 0.1.0
+desc: 连接已有 Dot 的非官方私聊转发插件
+author: astrbot_plugin_dot contributors
+repo: "https://github.com/timeance/Astrbot_plugin_dot"
+astrbot_version: ">=4.30.0"
+views:
+  - name: dot
+    title: Dot
+    target: plugin_page

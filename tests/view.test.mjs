@@ -1,0 +1,187 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { mount } from '../views/dot/app.js';
+
+const file = name => readFileSync(new URL('../views/dot/' + name, import.meta.url), 'utf8');
+const xss = '<img src=x onerror=alert(1)>';
+const event = { preventDefault() {} };
+class Element {
+  constructor(tag) { this.tag = tag; this.children = []; this.attrs = {}; this.text = ''; }
+  append(...nodes) { this.children.push(...nodes); }
+  prepend(...nodes) { this.children.unshift(...nodes); }
+  replaceChildren(...nodes) { this.children = nodes; this.text = ''; }
+  setAttribute(k, v) { this.attrs[k] = v; }
+  set textContent(value) { this.text = String(value); this.children = []; }
+  get textContent() { return this.text + this.children.map(c => c.textContent).join(''); }
+  all() { return [this, ...this.children.flatMap(c => c.all())]; }
+  focus() { document.activeElement = this; }
+  showModal() { this.open = true; this.previous = document.activeElement; }
+  close() { this.open = false; this.previous?.focus(); }
+  click() { assert.ok(!this.disabled); this.focus(); return this.onclick(); }
+}
+async function start(options = {}) {
+  const page = new Element('main'), modal = new Element('dialog');
+  page.id = 'page'; modal.id = 'review';
+  const all = () => [...page.all(), ...modal.all()];
+  globalThis.document = { createElement: tag => new Element(tag), getElementById: id => all().find(el => el.id === id) };
+  globalThis.window = { addEventListener(k, fn) { this[k] = fn; }, confirm: () => false };
+  const clock = Math.floor(Date.now() / 1000);
+  const status = { account: '***123', now: clock, device: 'idle', room_name: xss, room_id: 'r',
+    listening: true, credential: 'ready', relay_enabled: true, pending: 2, channel_count: 1,
+    sync_mode: 'assistant_only', defaults: { label_self: true, catchup_count: 20, catchup_hours: 24, retention_days: 7 }, ...options.status };
+  const item = { platform_id: 'wx', sender: '***456', created: clock, expires: clock + 300, segment: 0, attachment_count: 0, body: xss };
+  const data = { status, channels: { channels: [], challenge: null }, interactions: { items: [] }, diagnostics: { events: [] },
+    inbox: { items: [{ ...item, id: 1, state: 'manual' }, { ...item, id: 2, state: 'uncertain' }], reviews: [] } };
+  const writes = [];
+  const bridge = { ready() {}, apiGet(path) {
+    if (this.deny === path) throw Object.assign(new Error('private'), { status: 403 });
+    return structuredClone(data[path]);
+  }, apiPost(path, body) { writes.push([path, body]); return this.reply(path, body); }, ...options.bridge };
+  const btn = (name, root = modal.open ? modal : page) => {
+    const b = root.all().find(el => el.tag === 'button' && el.textContent === name);
+    assert.ok(b, name); return b;
+  };
+  const submit = () => modal.all().find(el => el.tag === 'form').onsubmit(event);
+  await mount(bridge);
+  return { page, modal, btn, bridge, writes, data, submit, status, all, item };
+}
+
+test('scoped Notion tokens, no remote or unsafe rendering, motion and shadow restrictions', () => {
+  const css = file('style.css'), html = file('index.html'), app = file('app.js');
+  for (const token of ['--color-ink: #37352f', '--color-paper: #f7f6f3', '--color-hover-grey: #efedea',
+    '--color-hairline: #e9e7e4', '--color-link-blue: #2eaadc', '--color-marker-red: #eb5757',
+    '--surface-white-page: #ffffff', '--page-max-width: 708px', '--section-gap: 48px', '--element-gap: 8px',
+    'prefers-reduced-motion: reduce', 'overflow-wrap: anywhere', 'clamp(24px, 6%, 96px)', '#e3e1db']) assert.ok(css.includes(token), token);
+  assert.equal(css.split('}')[0].match(/--[\w-]+:/g).length, 46);
+  assert.doesNotMatch(css, /@import|@font-face|url\(|gradient|translate|scale\(|transform|animation|transition:\s*all/i);
+  assert.equal(css.match(/shadow:/g).length, 1);
+  assert.match(css, /#dot dialog\s*\{[^}]*box-shadow: 0 8px 24px rgba\(15,15,15,0.12\)/);
+  assert.doesNotMatch(html, /<img|https?:|<iframe/i);
+  assert.doesNotMatch(html + app, /innerHTML|outerHTML|insertAdjacentHTML|document.write|window.open|eval\(/);
+});
+
+test('first and subsequent 403 erase all business DOM including open dialogs', async () => {
+  const first = await start({ bridge: { deny: 'status' } });
+  assert.equal(first.page.textContent, '无权访问此页面。返回');
+  const { page, btn, modal, bridge, submit } = await start();
+  btn('配置代理').click();
+  bridge.reply = () => { throw { response: { status: 403 } }; };
+  await submit();
+  assert.equal(page.textContent, '无权访问此页面。返回');
+  assert.equal(modal.textContent, ''); assert.equal(modal.open, false);
+});
+
+test('real tab renderer, keyboard, untrusted text, settings and prefix gating', async () => {
+  const { page, data, btn, all, status, modal } = await start();
+  assert.ok(page.textContent.includes(xss));
+  data.channels.channels.push({ ...status.defaults, platform_id: xss, sender: '***', adapter: 'aiocqhttp',
+    mode: 'direct', state: 'active', sync_mode: 'inherit', prefixes: ['*dot'], hint: '请在 AstrBot 平台页重新扫码' });
+  await btn('连接与账号').onkeydown({ ...event, key: 'ArrowRight' });
+  assert.equal(document.activeElement.attrs['aria-selected'], 'true');
+  assert.match(page.textContent, /继承：仅 Dot/); assert.match(page.textContent, /重新扫码/);
+  btn('编辑').click();
+  const mode = modal.all().find(n => n.tag === 'select'), prefix = modal.all().find(n => n.value === '*dot');
+  assert.equal(prefix.disabled, true);
+  mode.value = 'prefix'; mode.onchange(); assert.equal(prefix.disabled, false);
+  modal.oncancel(event);
+  assert.equal(document.activeElement.textContent, '编辑');
+  await btn('渠道与同步').onkeydown({ ...event, key: 'End' });
+  assert.ok(page.textContent.includes(xss)); assert.ok(!all().some(n => n.tag === 'img'));
+  await btn('收件箱与诊断').onkeydown({ ...event, key: 'Home' });
+  assert.equal(document.activeElement.textContent, '连接与账号');
+});
+
+test('proxy failure retains masked draft, dirty cancellation, explicit retry and 403 on later read', async () => {
+  const { page, btn, bridge, writes, modal, status, submit } = await start({ status: { proxy_url: 'http://***@old:90' } });
+  btn('配置代理').click();
+  const field = modal.all().find(el => el.type === 'password');
+  assert.equal(field.value, '');
+  field.value = 'socks5h://user:secret@localhost:1080';
+  modal.children[0].oninput();
+  const leave = { ...event }; window.beforeunload(leave); assert.equal(leave.returnValue, '');
+  modal.oncancel(event); assert.ok(modal.open);
+  await btn('渠道与同步', page).click(); assert.ok(modal.open);
+  bridge.reply = () => { throw new Error('secret'); };
+  await submit();
+  assert.equal(field.value, writes[0][1].proxy_url);
+  assert.ok(modal.textContent.includes('当前生效：http://***@old:90'));
+  assert.ok(!modal.textContent.includes('secret')); btn('重试');
+  bridge.reply = () => { status.proxy_url = 'socks5h://***@localhost:1080'; };
+  await submit(); assert.equal(writes.length, 2); assert.ok(!modal.open);
+  assert.ok(page.textContent.includes(status.proxy_url)); assert.ok(!page.textContent.includes('secret'));
+  bridge.deny = 'diagnostics'; await btn('收件箱与诊断').click();
+  assert.equal(page.textContent, '无权访问此页面。返回');
+});
+
+test('relay saves are not optimistic; conflict reads committed state, retry only on submit', async () => {
+  const { page, bridge, status, writes, modal, submit } = await start({ status: { relay_enabled: false } });
+  const toggle = page.all().find(el => el.attrs.role === 'switch');
+  toggle.checked = true; toggle.onchange(); assert.equal(toggle.checked, false);
+  bridge.reply = () => { throw Error('save_conflict'); };
+  await submit(); assert.match(modal.textContent, /保存冲突.*当前生效：关闭|当前生效：关闭.*保存冲突/);
+  assert.equal(writes.length, 1);
+  bridge.reply = () => { status.relay_enabled = true; };
+  await submit(); assert.deepEqual(writes[1], ['relay', { relay_enabled: true }]);
+  assert.match(page.textContent, /转发已开启/);
+});
+
+test('uncertain excluded from bulk, single risk and target, cancel sends nothing', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const { btn, page, modal, writes, bridge, submit } = await start();
+  await btn('收件箱与诊断').click();
+  const checks = page.all().filter(el => el.type === 'checkbox');
+  assert.equal(checks.length, 1);
+  checks[0].checked = true; checks[0].onchange();
+  btn('批量删除').click(); btn('取消').click(); assert.equal(writes.length, 0);
+  btn('批量补发').click(); bridge.reply = () => ({ results: [{ id: 1, state: 'sent_called' }] });
+  await submit(); assert.deepEqual(writes, [['inbox/batch', { ids: [1], action: 'resend', confirm: true }]]);
+  const filter = page.all().filter(el => el.tag === 'select')[1];
+  filter.value = 'uncertain'; filter.onchange(); assert.ok(!page.all().some(el => el.type === 'checkbox'));
+  btn('确认补发').click();
+  assert.match(modal.textContent, /这条消息可能已发出。请先核对聊天记录，重复发送可能产生两条消息/);
+  assert.match(modal.textContent, /wx · \*\*\*456 · #2 第 1 段/);
+  btn('取消').click(); assert.equal(writes.length, 1);
+});
+
+test('device code is click-only and expires without network polling', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'], now: Date.now() });
+  const { status, btn, bridge, writes, page } = await start({ status: { credential: 'missing', account: null, relay_enabled: false } });
+  assert.equal(writes.length, 0);
+  bridge.reply = () => { status.device = 'pending'; return { state: 'pending', user_code: 'USERCODE', expires_in: 5 }; };
+  await btn('获取设备码').click(); assert.match(page.textContent, /USERCODE/);
+  t.mock.timers.tick(5100); assert.doesNotMatch(page.textContent, /USERCODE/);
+  assert.match(page.textContent, /过期/); assert.deepEqual(writes, [['device/start', {}]]);
+});
+
+test('pairing clears command at review and binds only after human confirmation', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const { btn, modal, bridge, writes, data, submit, item, page } = await start({ status: { relay_enabled: false } });
+  await btn('渠道与同步').click();
+  btn('绑定渠道').click();
+  modal.all().find(e => e.tag === 'input').value = 'wx';
+  bridge.reply = path => {
+    if (path === 'pair/start') {
+      data.channels.challenge = { id: 5, platform_id: 'wx', state: 'open', expires: item.expires };
+      return { id: 5, command: '/dot pair TEMP', expires: item.expires };
+    }
+    data.channels.challenge = null;
+    return {};
+  };
+  await submit(); assert.match(page.textContent, /TEMP/);
+  Object.assign(data.channels.challenge, { state: 'review', sender: '***123', review: 'opaque' });
+  await btn('刷新配对').click();
+  assert.doesNotMatch(page.textContent, /TEMP|opaque/);
+  btn('确认绑定').click(); assert.match(modal.textContent, /wx · \*\*\*123/);
+  assert.deepEqual(writes, [['pair/start', { platform_id: 'wx' }]]);
+  await submit(); assert.deepEqual(writes[1], ['pair/confirm', { id: 5, review: 'opaque' }]);
+});
+
+test('room switch previews frozen count and binds confirmation to prior room', async () => {
+  const { btn, modal, bridge, writes, submit } = await start();
+  bridge.reply = path => path === 'rooms' ? { rooms: [{ id: 'dest', name: xss }] } : { frozen_count: 2 };
+  await btn('切换 Dot').click(); assert.match(modal.textContent, /当前 2 段/);
+  btn('取消').click(); assert.deepEqual(writes, [['rooms', {}]]);
+  await btn('切换 Dot').click(); await submit();
+  assert.deepEqual(writes[2], ['switch', { room_id: 'dest', previous_room: 'r', confirm: true }]);
+});

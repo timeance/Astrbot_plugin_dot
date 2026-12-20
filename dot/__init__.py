@@ -1,0 +1,1 @@
+"""Native Dot protocol boundary."""
