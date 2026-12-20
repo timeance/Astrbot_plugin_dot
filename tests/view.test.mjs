@@ -24,7 +24,7 @@ async function start(options = {}) {
   const page = new Element('main'), modal = new Element('dialog');
   page.id = 'page'; modal.id = 'review';
   const all = () => [...page.all(), ...modal.all()];
-  globalThis.document = { createElement: tag => new Element(tag), getElementById: id => all().find(el => el.id === id) };
+  globalThis.document = { documentElement: new Element('html'), createElement: tag => new Element(tag), getElementById: id => all().find(el => el.id === id) };
   globalThis.window = { addEventListener(k, fn) { this[k] = fn; }, confirm: () => false };
   const clock = Math.floor(Date.now() / 1000);
   const status = { account: '***123', now: clock, device: 'idle', room_name: xss, room_id: 'r',
@@ -58,6 +58,24 @@ test('scoped dark theme tokens, host variable fallback, no remote or unsafe rend
   assert.match(css, /#dot dialog\s*\{[^}]*box-shadow:/);
   assert.doesNotMatch(html, /<img|https?:|<iframe/i);
   assert.doesNotMatch(html + app, /innerHTML|outerHTML|insertAdjacentHTML|document.write|window.open|eval\(/);
+});
+
+test('theme survives remount without storage and ignores host updates in manual mode', async () => {
+  let update;
+  const bridge = { getContext: () => ({ isDark: false }), onContext(fn) { update = fn; } };
+  const picker = page => page.all().find(el => el.attrs['aria-label'] === '界面主题');
+  let ui = await start({ bridge });
+  assert.equal(picker(ui.page).value, 'host');
+  assert.equal(document.documentElement.attrs['data-theme'], 'light');
+  for (const mode of ['light', 'dark', 'host']) {
+    ui.bridge.reply = (path, body) => { assert.equal(path, 'theme'); ui.status.theme = body.theme; };
+    const field = picker(ui.page);
+    field.value = mode; await field.onchange();
+    ui = await start({ bridge, status: { theme: ui.status.theme } });
+    assert.equal(picker(ui.page).value, mode);
+    update({ isDark: mode !== 'dark' });
+    assert.equal(document.documentElement.attrs['data-theme'], mode === 'host' ? 'dark' : mode);
+  }
 });
 
 test('first and subsequent 403 erase all business DOM including open dialogs', async () => {
@@ -113,6 +131,17 @@ test('proxy failure retains draft, dirty cancellation, explicit retry and 403 on
   assert.equal(page.textContent, '无权访问此页面。返回');
 });
 
+test('enabled relay configuration does not imply active listening', async () => {
+  const { page, btn, status } = await start({ status: { listening: false } });
+  assert.equal(page.all().find(el => el.attrs.role === 'switch').checked, true);
+  assert.match(page.textContent, /转发配置已启用 · 未监听/);
+  assert.doesNotMatch(page.textContent, /转发已开启/);
+  status.paused = true;
+  await btn('刷新状态').click();
+  assert.match(page.textContent, /转发配置已启用 · 已暂停/);
+  assert.doesNotMatch(page.textContent, /转发已开启/);
+});
+
 test('relay saves are not optimistic; conflict reads committed state, retry only on submit', async () => {
   const { page, bridge, status, writes, modal, submit } = await start({ status: { relay_enabled: false } });
   const toggle = page.all().find(el => el.attrs.role === 'switch');
@@ -151,6 +180,24 @@ test('device code is click-only and expires without network polling', async t =>
   await btn('获取设备码').click(); assert.match(page.textContent, /USERCODE/);
   t.mock.timers.tick(5100); assert.doesNotMatch(page.textContent, /USERCODE/);
   assert.match(page.textContent, /过期/); assert.deepEqual(writes, [['device/start', {}]]);
+});
+
+test('device polling resumes after a dialog spans the scheduled check', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'], now: Date.now() });
+  const { status, btn, bridge, writes, modal } = await start({ status: { credential: 'missing', account: null, relay_enabled: false } });
+  bridge.reply = path => {
+    status.device = 'pending';
+    return path === 'device/start' ? { state: 'pending', user_code: 'CODE99', expires_in: 90 } : { state: 'pending' };
+  };
+  await btn('获取设备码').click();
+  btn('配置代理').click();
+  t.mock.timers.tick(32000);
+  assert.ok(modal.open);
+  assert.deepEqual(writes, [['device/start', {}]]);
+  btn('取消').click();
+  t.mock.timers.tick(1100);
+  for (let i = 0; i < 10; i++) await Promise.resolve();
+  assert.deepEqual(writes, [['device/start', {}], ['device/poll', {}]]);
 });
 
 test('device copy fallback reminds user and auto-polls every 30s until authorized', async t => {
@@ -196,6 +243,36 @@ test('pairing clears command at review and binds only after human confirmation',
   btn('确认绑定').click(); assert.match(modal.textContent, /wx · \*\*\*123/);
   assert.deepEqual(writes, [['pair/start', { platform_id: 'wx' }]]);
   await submit(); assert.deepEqual(writes[1], ['pair/confirm', { id: 5, review: 'opaque' }]);
+});
+
+test('first selection explains empty results, retries and confirms a verified primary', async () => {
+  const { btn, page, modal, bridge, writes, submit } = await start({ status: { room_id: null, room_name: null } });
+  bridge.reply = () => ({ rooms: [], discovery: { total: 2, missing_room: 1, invalid: 1 } });
+  await btn('选择 Dot').click();
+  assert.match(page.textContent, /缺少房间 ID.*成员信息无效/);
+  assert.ok(!modal.open);
+  bridge.reply = () => ({ rooms: [{ id: 'r', name: 'Primary' }], discovery: { total: 0, primary: true } });
+  await btn('选择 Dot').click();
+  assert.match(modal.textContent, /主 Dot/);
+  bridge.reply = () => ({ frozen_count: 0 });
+  await submit();
+  assert.deepEqual(writes.at(-1), ['select', { room_id: 'r' }]);
+});
+
+test('login with several Dots opens the picker without binding the first', async () => {
+  const { status, btn, bridge, modal, writes, submit } = await start({
+    status: { credential: 'missing', account: null, device: 'pending', room_id: null, room_name: null } });
+  bridge.reply = () => {
+    Object.assign(status, { account: '***123', credential: 'ready', device: 'authorized' });
+    return { state: 'authorized', rooms: [{ id: 'a', name: 'A' }, { id: 'b', name: 'B' }] };
+  };
+  await btn('检查授权').click();
+  assert.deepEqual(writes, [['device/poll', {}]]);
+  assert.ok(modal.open);
+  modal.all().find(n => n.tag === 'select').value = 'b';
+  bridge.reply = () => ({ frozen_count: 0 });
+  await submit();
+  assert.deepEqual(writes.at(-1), ['select', { room_id: 'b' }]);
 });
 
 test('room switch previews frozen count and binds confirmation to prior room', async () => {

@@ -1,4 +1,5 @@
 const tabs = ['连接与账号', '渠道与同步', '收件箱与诊断'];
+const themes = { host: '跟随宿主', dark: '深色', light: '浅色' };
 const modes = { assistant_only: '仅 Dot', full: '完整同步' };
 const triggers = { direct: '直通', prefix: '前缀' };
 const fullNotice = '完整同步将显示本人今后从其他端发出的输入，不补抄历史。';
@@ -56,7 +57,13 @@ const results = { manual: '附件暂不可用，仍需人工处理', sent_called
 
 export function mount(bridge) {
   const page = document.getElementById('page'), dialog = document.getElementById('review');
-  let tab = 0, busy = false, dirty = false, forbidden = false, timer, pollTimer, device, pairing, theme = 'dark';
+  let tab = 0, busy = false, dirty = false, forbidden = false, timer, pollTimer, device, pairing, theme = 'host';
+  function applyTheme(context = bridge.getContext?.()) {
+    const root = document.documentElement;
+    root?.setAttribute('data-theme-mode', theme);
+    root?.setAttribute('data-theme', theme === 'host' ? (context?.isDark === false ? 'light' : 'dark') : theme);
+  }
+  bridge.onContext?.(applyTheme);
   let status, channels, inbox, interactions, events, offset, notice = '', failure = false;
   let filterChannel = '', filterState = '';
   const now = () => (Date.now() - offset) / 1000;
@@ -86,6 +93,8 @@ export function mount(bridge) {
     await bridge.ready();
     const start = Date.now();
     const s = await bridge.apiGet('status');
+    theme = Object.hasOwn(themes, s.theme) ? s.theme : 'host';
+    applyTheme();
     const c = tab === 1 ? await bridge.apiGet('channels') : null;
     let box, open, log;
     if (tab === 2) {
@@ -231,7 +240,9 @@ export function mount(bridge) {
         }
       });
     };
-    const relay = section('消息转发', line(group('label', 'line lead', toggle, text(s.relay_enabled ? '转发已开启' : '启用转发')),
+    const relayLabel = !s.relay_enabled ? '启用转发' : s.listening && !s.paused && !s.blocked ? '转发已开启' :
+      s.paused ? '转发配置已启用 · 已暂停' : '转发配置已启用 · 未监听';
+    const relay = section('消息转发', line(group('label', 'line lead', toggle, text(relayLabel)),
       s.relay_enabled && button(s.paused ? '恢复' : '暂停', () => run(async () => {
         await post(s.paused ? 'resume' : 'pause');
       }), '', s.paused ? blocked : '')), blocked && text(blocked));
@@ -252,14 +263,12 @@ export function mount(bridge) {
         identity.append(copy(device.code, '已复制，完成授权后请点「检查授权」（每 30 秒自动检查）'),
           text('有效至 ' + date(device.until / 1000) + ' · 超时自动停止检查'), link);
       }
-      if (s.device === 'pending') identity.append(line(button('检查授权', () => run(async () => {
-        const result = await post('device/poll');
-        return result.state === 'pending' ? '仍在等待授权' : '请核对账号状态';
-      })), button('取消授权', () => run(async () => { device = null; await post('device/cancel'); }))));
+      if (s.device === 'pending') identity.append(line(button('检查授权', checkDevice),
+        button('取消授权', () => run(async () => { device = null; await post('device/cancel'); }))));
       identity.append(button(s.device === 'idle' ? '获取设备码' : '重新申请设备码', () => run(async () => {
         device = null;
         const start = Date.now(), result = await post('device/start');
-        if (result.state === 'pending') device = { code: result.user_code, until: start + result.expires_in * 1000 };
+        if (result.state === 'pending') device = { code: result.user_code, until: start + result.expires_in * 1000, nextPoll: Date.now() + 30000 };
         return '请核对授权状态';
       }), 'primary'));
     }
@@ -279,15 +288,38 @@ export function mount(bridge) {
       await post('proxy', { proxy_url: value });
     }, () => status.proxy_url || '直连', '保存', ' 请检查代理协议、主机、端口与认证格式。');
   }
+  function roomNotice(result) {
+    const d = result.discovery;
+    const summary = [];
+    if (d?.missing_room) summary.push(`${d.missing_room} 项缺少房间 ID`);
+    if (d?.invalid) summary.push(`${d.invalid} 项房间或成员信息无效`);
+    if (d?.has_more) summary.push('上游返回的列表不完整');
+    if (result.rooms.length && result.rooms.every(r => r.id === status.room_id)) summary.push('仅找到当前绑定的 Dot');
+    else if (d?.primary) summary.push('已核实主 Dot，请确认选择');
+    if (summary.length) return (d ? `列表返回 ${d.total} 项，` : '') + summary.join('，') + '。';
+    if (!result.rooms.length) return '未找到可用的 Dot，请核对当前账号、工作区和主对话后重试。';
+    return '请选择 Dot 并确认。';
+  }
   async function chooseRoom() {
-    let rooms;
+    let result;
     await run(async () => {
-      rooms = (await post('rooms')).rooms.filter(r => r.id !== status.room_id);
-      return rooms.length ? '已读取 Dot 列表' : '没有其他可选的 Dot';
+      try {
+        result = await post('rooms');
+      } catch (err) {
+        if (denied(err)) throw err;
+        failure = true;
+        return '读取 Dot 失败，请查看「收件箱与诊断」后重试。';
+      }
+      return roomNotice(result);
     });
-    if (!rooms?.length || forbidden || !document.getElementById('notice')) return;
+    showRooms(result);
+  }
+  function showRooms(result) {
+    if (failure || forbidden || !document.getElementById('notice')) return;
+    const rooms = result?.rooms?.filter(r => r.id !== status.room_id);
+    if (!rooms?.length) return;
     const s = status, choice = select(Object.fromEntries(rooms.map(r => [r.id, r.name + ' · ' + r.id])), rooms[0].id);
-    edit('选择 Dot', [label('目标 Dot', choice), s.room_id && note(`将暂停转发并冻结旧队列（当前 ${s.pending} 段），取消附件等待和未决交互。请关闭转发、重新确认渠道后再开启并恢复。`)], async () => {
+    edit('选择 Dot', [note(roomNotice(result)), label('目标 Dot', choice), s.room_id && note(`将暂停转发并冻结旧队列（当前 ${s.pending} 段），取消附件等待和未决交互。请关闭转发、重新确认渠道后再开启并恢复。`)], async () => {
       const result = await (s.room_id ? post('switch', { room_id: choice.value, previous_room: s.room_id, confirm: true }) :
         post('select', { room_id: choice.value }));
       return `已选择 Dot，冻结 ${result.frozen_count} 段`;
@@ -461,17 +493,13 @@ export function mount(bridge) {
     const s = status;
     const auth = { ready: '已登录', missing: '未登录', reauth_required: '需重新授权' };
     const state = s.blocked ? '访问质询，已停止请求' : s.paused ? '已暂停' : s.listening ? '监听中' : '未监听';
-    const themePicker = select({ dark: '深色', light: '浅色', host: '跟随宿主' }, theme);
+    const themePicker = select(themes, theme);
     themePicker.className = 'theme-select';
     attr(themePicker, 'aria-label', '界面主题');
-    themePicker.onchange = () => {
-      theme = themePicker.value;
-      const root = document.documentElement;
-      if (root?.setAttribute) {
-        if (theme === 'host') { root.setAttribute('data-theme-mode', 'host'); root.setAttribute('data-theme', 'dark'); }
-        else { root.removeAttribute?.('data-theme-mode'); root.setAttribute('data-theme', theme); }
-      }
-    };
+    themePicker.onchange = () => run(async () => {
+      await post('theme', { theme: themePicker.value });
+      return '已保存主题';
+    });
     const header = group('header', '',
       node('span', 'ASTRBOT EXTENSION', 'eyebrow'),
       group('div', 'line header-top', node('h1', 'Openai Dot'), group('label', 'line label', node('span', '主题'), themePicker)),
@@ -522,16 +550,32 @@ export function mount(bridge) {
       if (!busy) render();
       else page.querySelectorAll('output').forEach(el => el.remove());
     }, Math.max(0, deadlines.reduce((a, b) => Math.min(a, b), Date.now() + 2147483646) - Date.now() + 1));
-    if (s.device === 'pending' && device && device.until - Date.now() > 30000 && !forbidden) {
-      pollTimer = setTimeout(() => {
-        if (!busy && !forbidden && !dialog.open && device && Date.now() < device.until && status?.device === 'pending') {
-          run(async () => {
-            const result = await post('device/poll');
-            return result.state === 'pending' ? '仍在等待授权（每 30 秒自动检查）' : '请核对账号状态';
-          });
-        }
-      }, 30000);
+    if (s.device === 'pending' && device && device.nextPoll < device.until && !forbidden) {
+      pollTimer = setTimeout(pollDevice, Math.max(0, device.nextPoll - Date.now()));
     }
+  }
+  function pollDevice() {
+    if (forbidden || !device || Date.now() >= device.until || status?.device !== 'pending') return;
+    if (busy || dialog.open) {
+      pollTimer = setTimeout(pollDevice, 1000);
+      return;
+    }
+    checkDevice();
+  }
+  async function checkDevice() {
+    let result;
+    await run(async () => {
+      if (device) device.nextPoll = Date.now() + 30000;
+      result = await post('device/poll');
+      if (result.state === 'pending') return device ? '仍在等待授权（每 30 秒自动检查）' : '仍在等待授权';
+      if (result.room_error) {
+        failure = true;
+        return `账号已授权，读取 Dot 失败（${result.room_error}）。请点击「选择 Dot」重试。`;
+      }
+      if (result.rooms) return roomNotice(result);
+      return result.room_id ? '已绑定唯一可用的 Dot。' : '请核对账号状态';
+    });
+    if (!status?.room_id) showRooms(result);
   }
   return refresh();
 }

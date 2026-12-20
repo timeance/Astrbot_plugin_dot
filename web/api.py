@@ -26,9 +26,9 @@ ROUTES = {"status": "GET", "diagnostics": "GET", "relay": "POST", "device/start"
           "inbox/delete": "POST", "switch": "POST", "channels/update": "POST",
           "sync": "POST", "proxy": "POST", "interactions":"GET","interactions/refresh":"POST",
           "channels/remove":"POST", "channels/test":"POST", "defaults":"POST",
-          "inbox/batch":"POST", "logout":"POST"}
+          "inbox/batch":"POST", "logout":"POST", "theme": "POST"}
 FIELDS = {"relay": {"relay_enabled"}, "select": {"room_id"}, "pair/start": {"platform_id"},
-          "channels/update": {"id", "settings"}, "sync": {"sync_mode"}, "proxy": {"proxy_url"},
+          "channels/update": {"id", "settings"}, "sync": {"sync_mode"}, "proxy": {"proxy_url"}, "theme": {"theme"},
           "interactions/refresh":{"code"},"channels/remove":{"id","confirm"},
           "channels/test":{"id","confirm"}, "defaults":{"settings","confirm"},
           "inbox/batch":{"action","ids","confirm"}, "logout":{"session","confirm"},
@@ -67,6 +67,7 @@ class Management:
                                             "AND state NOT IN ('sent_called','deleted','expired','frozen')",
                                             p.sync.scope()).fetchone()[0] if binding else 0
                 return 200, {"relay_enabled": p.enabled, "listening": p.ready,
+                             "theme": p.db.meta("view_theme") or "host",
                              "channel_count": len(p.sync.channels()) if binding else 0,
                              "account": mask(current.account.account_id) if current else None,
                              "session": session_id(current, binding), "defaults": p.sync.defaults(),
@@ -113,6 +114,11 @@ class Management:
 
     async def write(self, endpoint, body):
         p = self.plugin
+        if endpoint == "theme":
+            if body["theme"] not in ("host", "dark", "light"):
+                raise ValueError()
+            p.db.put("view_theme", body["theme"])
+            return 200, body
         if endpoint == "defaults":
             settings = body["settings"]
             if body["confirm"] is not True or not isinstance(settings, dict) or not settings.keys() <= DEFAULTS.keys():
@@ -216,27 +222,33 @@ class Management:
             return await self.relay(body["relay_enabled"])
         if endpoint == "device/start":
             return 200, await p.login.start()
-        if endpoint == "device/poll":
-            result = await p.login.poll()
-            if result["state"] == "authorized":
-                if not p.db.binding():
-                    try:
-                        rooms = await DotClient(p.store).list_rooms()
-                        if rooms:
-                            first = rooms[0]
-                            binding = (first.account.account_id, first.account.workspace_id,
-                                       first.room_id, first.dot_id)
-                            with p.db.transaction() as db:
-                                db.execute("INSERT OR REPLACE INTO account_bindings VALUES(1,?,?,?,?)", binding)
-                                p.db.put("room_name", first.name)
-                            result = {**result, "room_id": first.room_id, "room_name": first.name}
-                    except DotError:
-                        pass
-                p.resume()
-            return 200, result
         client = DotClient(p.store)
-        if endpoint == "rooms":
-            return 200, {"rooms": [{"id": r.room_id, "name": r.name} for r in await client.list_rooms()]}
+        if endpoint in ("rooms", "device/poll"):
+            login = endpoint == "device/poll"
+            result = await p.login.poll() if login else {}
+            if login:
+                if result["state"] != "authorized":
+                    return 200, result
+                if p.db.binding():
+                    p.resume()
+                    return 200, result
+            try:
+                rooms, info = await client.discover_rooms()
+            except DotError as exc:
+                if not login:
+                    raise
+                p.record(exc.code)
+                return 200, {**result, "room_error": exc.code}
+            if login and len(rooms) == info["total"] == 1 and not info["primary"] and not info["has_more"]:
+                room = rooms[0]
+                binding = (room.account.account_id, room.account.workspace_id, room.room_id, room.dot_id)
+                with p.db.transaction() as db:
+                    db.execute("INSERT INTO account_bindings VALUES(1,?,?,?,?)", binding)
+                    p.db.put("room_name", room.name)
+                p.resume()
+                return 200, {**result, "room_id": room.room_id, "room_name": room.name}
+            return 200, {**result, "discovery": info,
+                         "rooms": [{"id": r.room_id, "name": r.name} for r in rooms]}
         if endpoint not in ("select", "switch"):
             return 404, {"error": "unknown"}
         room = await client.select(body["room_id"])

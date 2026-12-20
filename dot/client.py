@@ -162,19 +162,80 @@ class DotClient:
             raise AccountDriftError()
         return body
 
-    async def list_rooms(self):
+    async def primary_room(self, account):
+        data = await self.call("GET", "/tbo/primary", account)
+        if "selection" not in data:
+            raise ProtocolError()
+        selected = data["selection"]
+        if selected is None:
+            return None
+        if not isinstance(selected, dict):
+            raise ProtocolError()
+        self.check_scope(account, selected)
+        if selected.get("available") is False:
+            return None
+        if selected.get("available") is not True:
+            raise ProtocolError()
+        thread = ident(selected.get("thread_id"))
+        dot = ident(selected.get("aeon_id"))
+        room = ident(selected.get("messaging_room_id"))
+        profile = await self.call("GET", f"/tbo/by-thread/{thread}", account)
+        if (profile.get("status") != "active" or profile.get("id") != dot
+                or profile.get("messaging_room_id") != room
+                or profile.get("active_root_thread_id") not in (None, "", thread)):
+            raise ProtocolError()
+        detail = await self.call("GET", f"/messaging/rooms/{room}", account)
+        if (detail.get("type") != "DM" or detail.get("app_source") != "chatgpt:messaging"
+                or detail.get("id") != room or detail.get("aeon_id") != dot):
+            raise ProtocolError()
+        members = objects(detail.get("members"))
+        if any(m.get("aeon_id") and m["aeon_id"] != dot for m in members):
+            raise ProtocolError()
+        return parse_room(account, {**profile, "messaging_room_preview": detail})
+
+    @staticmethod
+    def check_scope(account, row):
+        if (row.get("account_id", account.account_id) != account.account_id
+                or row.get("workspace_id", account.workspace_id) != account.workspace_id):
+            raise AccountDriftError()
+
+    async def discover_rooms(self):
         if self.guard:
             self.guard()
         account = (await self.store.access()).account
         data = await self.call("GET", "/tbo", account)
-        rooms = []
-        for row in objects(data.get("items")):
-            if not row.get("messaging_room_id"):
+        rows = data.get("items")
+        if not isinstance(rows, list):
+            raise ProtocolError()
+        info = {"total": len(rows), "missing_room": 0, "invalid": 0,
+                "primary": False, "has_more": bool(data.get("has_more"))}
+        rooms = {}
+        for row in rows:
+            if not isinstance(row, dict):
+                info["invalid"] += 1
                 continue
-            if (row.get("account_id", account.account_id) != account.account_id
-                    or row.get("workspace_id", account.workspace_id) != account.workspace_id):
-                raise AccountDriftError()
-            rooms.append(parse_room(account, row))
+            self.check_scope(account, row)
+            if not row.get("messaging_room_id"):
+                info["missing_room"] += 1
+                continue
+            try:
+                room = parse_room(account, row)
+            except ProtocolError:
+                info["invalid"] += 1
+                continue
+            if room.room_id in rooms and rooms[room.room_id] != room:
+                raise ProtocolError()
+            rooms[room.room_id] = room
+        # A primary selection is not proof that this is the account's only Dot.
+        if not rooms:
+            room = await self.primary_room(account)
+            if room:
+                rooms[room.room_id] = room
+                info["primary"] = True
+        return list(rooms.values()), info
+
+    async def list_rooms(self):
+        rooms, _ = await self.discover_rooms()
         return rooms
 
     async def select(self, room_id):
