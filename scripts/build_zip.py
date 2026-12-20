@@ -12,6 +12,7 @@ FILES = (
     "LICENSE", "NOTICE", "README.md", "README_EN.md", "USER_TEST.md", "logo.png",
     "metadata.yaml", "_conf_schema.json", "requirements.txt", "main.py",
     "docs/PROTOCOL_MATRIX.md", "docs/THIRD_PARTY.md",
+    "docs/images/architecture.svg", "docs/images/sync-flow.svg", "docs/images/interactions.svg",
     "views/dot/index.html", "views/dot/app.js", "views/dot/style.css",
     "dot/__init__.py", "dot/auth.py", "dot/client.py", "dot/credentials.py",
     "dot/errors.py", "dot/forms.py", "dot/live.py", "dot/models.py", "dot/proxy.py",

@@ -31,44 +31,17 @@
 
 ## 工作原理
 
-### 1. 整体架构与多渠道路由
+微信、QQ 和飞书私聊经由 AstrBot 进入插件：命中规则的私聊消息进入同步引擎并通过可选代理连接已有 Dot，未命中的消息继续留给原有插件。
 
-```mermaid
-flowchart LR
-  WX["微信私聊<br/>weixin_oc · direct"] --> P["AstrBot DotPlugin<br/>优先级 10000"]
-  QQ["QQ 私聊<br/>aiocqhttp · *dot / *zar"] --> P
-  FS["飞书单聊<br/>lark · 字符串 ID"] --> P
+![系统架构与多渠道路由](docs/images/architecture.svg)
 
-  P -->|"未命中 / 非本人"| OTHER["原有 AstrBot 插件流程"]
-  P -->|"命中并拦截"| CORE["路由与同步引擎<br/>SQLite WAL · 游标 / 队列 / 收件箱"]
-  UI["独立 WebUI 三标签页<br/>连接与账号 / 渠道与同步 / 收件箱与诊断"] <--> CORE
+上行提交前持久化 `request_id`，遇到超时或重启只做只读回查、绝不重跑 Dot；下行同步按房间成员表核验发送者，分别按渠道策略投递并隔离未知结果。
 
-  CORE -->|"原生 DotClient"| PROXY["可选代理<br/>HTTP / HTTPS / SOCKS5 / SOCKS5H"]
-  PROXY -->|"HTTPS + WebSocket"| DOT["已有 OpenAI Dot 房间<br/>唯一上下文"]
-```
+![出入站同步、防回环与异常恢复](docs/images/sync-flow.svg)
 
-### 2. 消息防重与 D1 交互状态机
+来自上游的结构化请求经白名单校验后生成 8 位短编号卡片，通过原子状态切换保证同一决定在多渠道并发下最多提交一次。
 
-```mermaid
-flowchart TD
-  subgraph MSG["消息防重与恢复"]
-    IN["私聊上行"] -->|"持久化 request_id"| SUB["提交 Dot"]
-    SUB -->|"超时/重启"| LOOKUP["按 request_id 只读回查"]
-    LOOKUP -->|"未命中"| IN_U["标为 uncertain · 不重跑 Dot"]
-    LIVE["Dot 实时 + 增量拉取"] --> OUT["按渠道出站 (assistant_only / full)"]
-    OUT -->|"send_message=True"| OK["sent_called"]
-    OUT -->|"False / 地址无效"| FRZ["冻结该渠道"]
-    OUT -->|"超时/异常/重启"| OUT_U["进入 uncertain 收件箱 · 仅单条确认补发"]
-  end
-
-  subgraph D1["D1 结构化交互（最多提交一次）"]
-    O["open (短编号)"] -->|"MCP always"| C["60s 二次确认"]
-    C --> S["submitting (原子切换)"]
-    O --> S
-    S -->|"applied"| DONE["submitted"]
-    S -->|"401 / 超时 / 重启"| U["uncertain (只读刷新 · 不重放)"]
-  end
-```
+![D1 结构化交互与一次提交保护](docs/images/interactions.svg)
 
 ---
 

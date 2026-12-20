@@ -1,0 +1,99 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="760" viewBox="0 0 960 760" role="img" aria-labelledby="title desc">
+  <title id="title">出入站同步、防回环与异常恢复</title>
+  <desc id="desc">展示上行消息持久化 request_id 与只读回查、下行成员表核验与回显抑制、以及三分支投递结果与微信异常恢复策略。</desc>
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" markerWidth="6" markerHeight="6" refX="9" refY="5" orient="auto">
+      <path fill="#5a7a6b" d="M0 0 10 5 0 10Z"/>
+    </marker>
+    <style>
+      text { font-family: Inter, "Microsoft YaHei", "PingFang SC", sans-serif; fill: #343e39; font-size: 18px }
+      .title { font-size: 27px; font-weight: 600 }
+      .tag { font-size: 15px; fill: #526e62 }
+      .note { font-size: 15px; fill: #566461 }
+      .line { stroke: #5a7a6b; stroke-width: 1.8; fill: none; marker-end: url(#arrow) }
+      .warn { fill: #fdf4f2; stroke: #d8a59e }
+    </style>
+  </defs>
+
+  <rect width="960" height="760" fill="#f8f6f2"/>
+  <text x="40" y="54" class="title">02　出入站同步、防回环与异常恢复</text>
+  <text x="920" y="51" class="tag" text-anchor="end">不重跑 Dot · 不自动重投未知结果</text>
+  <path d="M40 74H920" stroke="#cec9c0"/>
+
+  <!-- Left Panel: Inbound -->
+  <rect x="40" y="100" width="420" height="496" rx="2" fill="#fefdfb" stroke="#b8c9bd"/>
+  <path fill="#e6eef1" d="M41 101H459V152H41Z"/>
+  <text x="62" y="133" style="font-size:20px;font-weight:500;fill:#435f70">上行路径　/　私聊提交至 Dot</text>
+
+  <g text-anchor="middle">
+    <rect x="72" y="176" width="356" height="62" rx="2" fill="#edf2ed" stroke="#b8cabf"/>
+    <text x="250" y="203">1. 持久化来源键与 request_id</text>
+    <text x="250" y="226" class="note">(platform_id, sender_id, source_msg_id) → sending</text>
+
+    <path class="line" d="M250 238V270"/>
+    <rect x="72" y="274" width="356" height="58" rx="2" fill="#fffefd" stroke="#b8cabf"/>
+    <text x="250" y="300">2. 提交原生 Dot 客户端</text>
+    <text x="250" y="321" class="note">携带稳定 request_id，不同 ID 同文独立发送</text>
+
+    <path class="line" d="M165 332V376"/>
+    <path class="line" d="M335 332V376"/>
+    <rect x="72" y="380" width="168" height="74" rx="2" fill="#d7e6dc"/>
+    <text x="156" y="411">收到正常回执</text>
+    <text x="156" y="437" class="note">关联 room_messages</text>
+
+    <rect x="256" y="380" width="172" height="74" rx="2" fill="#efe7dc" stroke="#c8baa6"/>
+    <text x="342" y="411">超时或重启中断</text>
+    <text x="342" y="437" class="note">按原 ID 只读回查</text>
+
+    <path class="line" d="M342 454V494"/>
+    <rect x="72" y="498" width="356" height="74" rx="2" class="warn"/>
+    <text x="250" y="529">回查命中即关联 · 未命中留 uncertain</text>
+    <text x="250" y="554" class="note">绝不新建请求重跑 Dot，避免重复执行副作用</text>
+  </g>
+
+  <!-- Right Panel: Outbound -->
+  <rect x="492" y="100" width="428" height="496" rx="2" fill="#fefdfb" stroke="#b8c9bd"/>
+  <path fill="#e2ebe4" d="M493 101H919V152H493Z"/>
+  <text x="514" y="133" style="font-size:20px;font-weight:500;fill:#365849">下行路径　/　房间同步与投递</text>
+
+  <g text-anchor="middle">
+    <rect x="524" y="176" width="364" height="62" rx="2" fill="#edf2ed" stroke="#b8cabf"/>
+    <text x="706" y="203">1. 实时通知 + 有序增量校准</text>
+    <text x="706" y="226" class="note">按房间成员表核验发送者，过滤进度与流式增量</text>
+
+    <path class="line" d="M706 238V270"/>
+    <rect x="524" y="274" width="364" height="64" rx="2" fill="#fffefd" stroke="#b8cabf"/>
+    <text x="706" y="301">2. 单事务去重与渠道策略计算</text>
+    <text x="706" y="324" class="note">assistant_only / full · 命中本地 request_id 抑制回显</text>
+
+    <path class="line" d="M706 338V370"/>
+    <rect x="524" y="374" width="364" height="54" rx="2" fill="#fffefd" stroke="#b8cabf"/>
+    <text x="706" y="407">3. 分段持久化 sending → 调用 send_message</text>
+
+    <path class="line" d="M582 428V470"/>
+    <path class="line" d="M706 428V470"/>
+    <path class="line" d="M830 428V470"/>
+
+    <rect x="524" y="474" width="114" height="98" rx="2" fill="#d7e6dc"/>
+    <text x="581" y="508">返回 True</text>
+    <text x="581" y="534" class="note">sent_called</text>
+    <text x="581" y="556" class="note">仅记接口返回</text>
+
+    <rect x="649" y="474" width="114" height="98" rx="2" fill="#efe7dc" stroke="#c8baa6"/>
+    <text x="706" y="508">返回 False</text>
+    <text x="706" y="534" class="note">failed_frozen</text>
+    <text x="706" y="556" class="note">冻结待修复</text>
+
+    <rect x="774" y="474" width="114" height="98" rx="2" class="warn"/>
+    <text x="831" y="508">超时 / 重启</text>
+    <text x="831" y="534" class="note">uncertain</text>
+    <text x="831" y="556" class="note">逐条人工确认</text>
+  </g>
+
+  <!-- Bottom Strip: WeChat 3 branches & Backfill -->
+  <rect x="40" y="622" width="880" height="106" rx="2" fill="#efe7dc" stroke="#c8baa6"/>
+  <text x="64" y="655" style="font-weight:500">恢复与收件箱边界</text>
+  <text x="896" y="655" text-anchor="end" class="tag">默认自动补发 24h 内最新 20 条 · 超限收件箱保留 7 天</text>
+  <path d="M64 670H896" stroke="#d4c7b4"/>
+  <text x="64" y="700" class="note">• 微信缺 context_token → 提示私聊发消息唤醒　　• getupdates -14 清登录态 → 提示平台页重扫　　• 原因未知 → 提示查看诊断</text>
+</svg>

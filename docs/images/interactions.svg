@@ -1,0 +1,99 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="720" viewBox="0 0 960 720" role="img" aria-labelledby="title desc">
+  <title id="title">D1 结构化交互与一次提交保护</title>
+  <desc id="desc">展示七类结构化交互的统一解析、短编号卡片、MCP 持久授权二次确认、原子 submitting 状态机以及并发与异常保护。</desc>
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" markerWidth="6" markerHeight="6" refX="9" refY="5" orient="auto">
+      <path fill="#5a7a6b" d="M0 0 10 5 0 10Z"/>
+    </marker>
+    <style>
+      text { font-family: Inter, "Microsoft YaHei", "PingFang SC", sans-serif; fill: #343e39; font-size: 18px }
+      .title { font-size: 27px; font-weight: 600 }
+      .tag { font-size: 15px; fill: #526e62 }
+      .note { font-size: 15px; fill: #566461 }
+      .line { stroke: #5a7a6b; stroke-width: 1.8; fill: none; marker-end: url(#arrow) }
+      .dashed { stroke-dasharray: 6 5 }
+    </style>
+  </defs>
+
+  <rect width="960" height="720" fill="#f8f6f2"/>
+  <text x="40" y="54" class="title">03　D1 结构化交互与一次提交保护</text>
+  <text x="920" y="51" class="tag" text-anchor="end">封闭白名单 · 微信 / QQ 并发最多提交一次</text>
+  <path d="M40 74H920" stroke="#cec9c0"/>
+
+  <!-- Top: 7 Interaction Types -->
+  <rect x="40" y="98" width="880" height="236" rx="2" fill="#fefdfb" stroke="#b8c9bd"/>
+  <path fill="#e2ebe4" d="M41 99H919V148H41Z"/>
+  <text x="64" y="130" style="font-size:20px;font-weight:500;fill:#365849">上游结构化事件　/　7 类受控交互</text>
+  <text x="896" y="130" text-anchor="end" class="note">普通聊天或附件文本绝不能创建待审批事项</text>
+
+  <g fill="#f8f6f2" stroke="#d5d0c7">
+    <rect x="64" y="168" width="196" height="66" rx="2"/>
+    <rect x="276" y="168" width="196" height="66" rx="2"/>
+    <rect x="488" y="168" width="196" height="66" rx="2"/>
+    <rect x="700" y="168" width="196" height="66" rx="2"/>
+    <rect x="64" y="250" width="268" height="64" rx="2"/>
+    <rect x="348" y="250" width="268" height="64" rx="2"/>
+    <rect x="632" y="250" width="264" height="64" rx="2" fill="#efe7dc" stroke="#c8baa6"/>
+  </g>
+  <g text-anchor="middle">
+    <text x="162" y="196">二元确认</text>
+    <text x="162" y="220" class="note">approve / deny</text>
+    <text x="374" y="196">MCP 工具审批</text>
+    <text x="374" y="220" class="note">once · session · always</text>
+    <text x="586" y="196">单选表单</text>
+    <text x="586" y="220" class="note">提交原始存储值</text>
+    <text x="798" y="196">option_picker</text>
+    <text x="798" y="220" class="note">独立关联原消息 ID</text>
+
+    <text x="198" y="278">多选集合</text>
+    <text x="198" y="301" class="note">choose 1,3 · 保序一次提交</text>
+    <text x="482" y="278">自由输入</text>
+    <text x="482" y="301" class="note">answer · 不递归触发命令</text>
+    <text x="764" y="278">未知或多义结构</text>
+    <text x="764" y="301" class="note">脱敏引导回 ChatGPT · 零提交</text>
+  </g>
+
+  <!-- Arrow down to State Machine -->
+  <path class="line" d="M480 334V372"/>
+
+  <!-- Bottom: Once-only State Machine -->
+  <rect x="40" y="376" width="880" height="304" rx="2" fill="#edf2ed" stroke="#9fb8a9"/>
+  <text x="64" y="410" style="font-size:20px;font-weight:500;fill:#365849">原子提交状态机</text>
+  <text x="896" y="410" text-anchor="end" class="note">提交前复核主人、绑定代次、房间、参数与指纹</text>
+  <path d="M64 424H896" stroke="#c3d4c9"/>
+
+  <g text-anchor="middle">
+    <!-- open -->
+    <rect x="64" y="454" width="166" height="84" rx="2" fill="#fffefd" stroke="#b8cabf"/>
+    <text x="147" y="489" style="font-weight:500">open</text>
+    <text x="147" y="516" class="note">生成 8 位短编号</text>
+
+    <!-- confirm -->
+    <path class="line dashed" d="M147 538V576H268"/>
+    <rect x="272" y="556" width="212" height="58" rx="2" fill="#efe7dc" stroke="#c8baa6"/>
+    <text x="378" y="582">MCP always 二次确认</text>
+    <text x="378" y="603" class="note">同渠道 60 秒 confirm 确认码</text>
+    <path class="line dashed" d="M484 585H538V542"/>
+
+    <!-- submitting -->
+    <path class="line" d="M230 496H454"/>
+    <text x="342" y="484" class="tag">原子切换（最多一次）</text>
+    <rect x="458" y="454" width="166" height="84" rx="2" fill="#d7e6dc" stroke="#9fb8a9"/>
+    <text x="541" y="489" style="font-weight:500">submitting</text>
+    <text x="541" y="516" class="note">发送唯一一次决定</text>
+
+    <!-- outcomes -->
+    <path class="line" d="M624 478H698"/>
+    <path class="line" d="M624 516H660V585H698"/>
+
+    <rect x="702" y="446" width="194" height="66" rx="2" fill="#fffefd" stroke="#9fb8a9"/>
+    <text x="799" y="475" style="font-weight:500">submitted</text>
+    <text x="799" y="499" class="note">上游确认 applied</text>
+
+    <rect x="702" y="550" width="194" height="72" rx="2" fill="#fdf4f2" stroke="#d8a59e"/>
+    <text x="799" y="580" style="font-weight:500">uncertain</text>
+    <text x="799" y="604" class="note">401/超时不重放 · 只读刷新</text>
+  </g>
+
+  <text x="480" y="658" text-anchor="middle" class="tag">任一渠道终结、指纹变化、过期或切换 Dot 后，立即同步失效其余渠道的旧卡片</text>
+</svg>
