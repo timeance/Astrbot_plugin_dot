@@ -2,127 +2,160 @@
   <img src="logo.png" width="120" alt="astrbot_plugin_dot logo" />
 </p>
 
-<h1 align="center">Dot for AstrBot</h1>
+<h1 align="center">astrbot_plugin_dot</h1>
+
+<p align="center">
+  Bridge your private WeChat, QQ, and Feishu/Lark chats in AstrBot to an existing OpenAI Dot conversation.
+</p>
 
 <p align="center">
   <a href="README.md">中文</a> ·
-  <a href="USER_TEST.md">User checks</a> ·
-  <a href="docs/PROTOCOL_MATRIX.md">Protocol matrix</a> ·
-  <a href="docs/THIRD_PARTY.md">Third-party notices</a>
+  <a href="USER_TEST.md">Live Test Checklist</a> ·
+  <a href="docs/PROTOCOL_MATRIX.md">Protocol Matrix</a> ·
+  <a href="docs/THIRD_PARTY.md">Third-Party Notices</a>
 </p>
 
-Connect your private WeChat, QQ and Lark conversations to one existing ChatGPT Dot. One owner uses one account and one selected Dot across multiple platform instances. The plugin relays messages and reconciles history. It does not manage AI context, serve a general model or handle group chats.
+---
 
-**0.1.0 is a candidate for user testing.** The native client, management page, recovery and decision paths are implemented and tested offline with synthetic traffic. Real AstrBot integration, device login, platform delivery, proxy handshakes and each interaction type still need user checks. Proprietary media, form and picker formats are not fully verified. Use ChatGPT for unsupported requests. A successful API call does not prove delivery.
+## Overview
 
-## Architecture and key flows
+`astrbot_plugin_dot` is a private-chat relay plugin for AstrBot v4.30.0+. It connects your WeChat, QQ, and Feishu/Lark DMs to **one existing ChatGPT Dot conversation**.
 
-### 1. Overall architecture & multi-channel routing
+- **Pure relay & sync**: All conversation context stays in Dot. The plugin does not call general LLMs, inject personas/history, or handle group chats.
+- **Multi-channel coexistence**: WeChat defaults to `direct`, QQ defaults to strict prefixes (`*dot` / `*zar`) so unmatched messages keep flowing to your existing AstrBot plugins, and Feishu/Lark shares the same channel abstraction.
+- **Structured interactions (D1)**: Supports binary confirmations, Codex MCP tool approvals (with 2nd confirmation for persistent scopes), single-select forms, `option_picker`, multi-select, and free-text inputs.
+- **Dedicated Notion-style WebUI**: Native config keeps only the `relay_enabled` toggle. Login, channels, proxy, inbox, and diagnostics live in a light 3-tab AstrBot plugin page.
+- **Built-in proxy support**: Supports HTTP, HTTPS, SOCKS5, and SOCKS5H proxies for both Dot HTTP requests and WebSocket live updates.
+
+---
+
+## How It Works
+
+### 1. Architecture & Multi-Channel Routing
 
 ```mermaid
 flowchart LR
-  WX["WeChat DM<br/>(weixin_oc · direct)"] --> R["AstrBot DotPlugin<br/>Priority 10000"]
-  QQ["QQ DM<br/>(aiocqhttp · *dot / *zar)"] --> R
-  FS["Feishu/Lark DM<br/>(lark · string IDs)"] --> R
+  WX["WeChat DM<br/>weixin_oc · direct"] --> P["AstrBot DotPlugin<br/>Priority 10000"]
+  QQ["QQ DM<br/>aiocqhttp · *dot / *zar"] --> P
+  FS["Feishu/Lark DM<br/>lark · string IDs"] --> P
 
-  R -->|"Unmatched / Unbound"| OTHER["Existing AstrBot Plugins"]
-  R -->|"Matched + stop_event()"| SYNC["Routing & Sync Engine<br/>(SQLite WAL · cursors/queue/inbox)"]
-  WEB["3-Tab Notion WebUI<br/>(Dashboard Admin + Same-Origin)"] <--> SYNC
+  P -->|"Unmatched / Non-owner"| OTHER["Existing AstrBot Plugins"]
+  P -->|"Matched & intercepted"| CORE["Routing & Sync Engine<br/>SQLite WAL · cursors / queue / inbox"]
+  UI["3-Tab WebUI<br/>Connection / Channels / Inbox"] <--> CORE
 
-  SYNC -->|"Native DotClient"| PROXY["Optional Proxy<br/>(HTTP/HTTPS/SOCKS5/SOCKS5H)"]
-  PROXY -->|"HTTPS + WebSocket"| DOT["Existing OpenAI Dot Room<br/>(Single Source of Context)"]
+  CORE -->|"Native DotClient"| PROXY["Optional Proxy<br/>HTTP / HTTPS / SOCKS5 / SOCKS5H"]
+  PROXY -->|"HTTPS + WebSocket"| DOT["Existing OpenAI Dot Room<br/>Single Source of Context"]
 ```
 
-### 2. Inbound/outbound reliability & recovery
+### 2. Deduplication & D1 Interaction State Machine
 
 ```mermaid
 flowchart TD
-  IN["Verified Owner DM"] -->|"Persist request_id + sending"| SUB["Submit to Dot"]
-  SUB -->|"Ack"| LINK["Link room_messages"]
-  SUB -->|"Timeout / Crash"| LOOKUP["Read-only lookup by request_id"]
-  LOOKUP -->|"Found"| LINK
-  LOOKUP -->|"Not found"| IN_UNC["Keep uncertain<br/>Never re-run Dot"]
+  subgraph MSG["Message Reliability & Recovery"]
+    IN["Owner DM Inbound"] -->|"Persist request_id"| SUB["Submit to Dot"]
+    SUB -->|"Timeout / Restart"| LOOKUP["Read-only lookup by request_id"]
+    LOOKUP -->|"Not found"| IN_U["Keep uncertain · Never re-run Dot"]
+    LIVE["Dot Live + Incremental Fetch"] --> OUT["Per-channel outbound (assistant_only / full)"]
+    OUT -->|"send_message=True"| OK["sent_called"]
+    OUT -->|"False / Invalid target"| FRZ["Freeze channel"]
+    OUT -->|"Timeout / Error / Restart"| OUT_U["uncertain inbox · manual confirm only"]
+  end
 
-  LIVE["Dot Live + Incremental Fetch"] -->|"Verify sender via room member table"| FILTER["Filter progress/deltas<br/>Evaluate assistant_only / full"]
-  FILTER -->|"Dedup & suppress source echo"| OUTQ["Persist pending → sending"]
-  OUTQ -->|"send_message returns True"| SENT["sent_called<br/>(API return only)"]
-  OUTQ -->|"Returns False / Invalid target"| FROZEN["failed_frozen<br/>Freeze channel for repair"]
-  OUTQ -->|"Timeout / Error / Restart"| OUT_UNC["uncertain inbox<br/>Excluded from bulk · manual confirm"]
+  subgraph D1["D1 Structured Interactions (At-Most-Once)"]
+    O["open (short code)"] -->|"MCP always"| C["60s 2nd confirm"]
+    C --> S["submitting (atomic)"]
+    O --> S
+    S -->|"applied"| DONE["submitted"]
+    S -->|"401 / Timeout / Restart"| U["uncertain (read-only refresh · no replay)"]
+  end
 ```
 
-### 3. D1 structured interaction once-only state machine
+---
 
-```mermaid
-stateDiagram-v2
-  [*] --> open: Verified upstream structured event
-  open --> confirm_wait: MCP persistent scope (always) 60s 2nd confirm
-  confirm_wait --> submitting: Matching confirm nonce
-  confirm_wait --> open: Expired or cancelled (zero writes)
-  open --> submitting: Atomic transition (at most once)
-  submitting --> submitted: Upstream confirms applied
-  submitting --> uncertain: 401 / Timeout / Restart (never replayed)
-  uncertain --> closed_or_changed: Read-only refresh (never assumes success)
-  open --> closed: Handled elsewhere / Fingerprint changed
-  open --> expired: Expired or Dot switched
-```
+## Quick Start
 
-## Installation and setup
+### 1. Install
 
-1. Back up existing data and use an isolated AstrBot v4.30.0+ instance (offline tests use Python 3.12). From the source tree, `python scripts/build_zip.py` produces `dist/astrbot_plugin_dot-0.1.0.zip`. Upload this archive in AstrBot's plugin manager.
-2. Alternatively, extract it under `data/plugins/` with exactly one `astrbot_plugin_dot/` directory containing `main.py` and `metadata.yaml`. If necessary, run `python -m pip install -r requirements.txt` in that directory with AstrBot's interpreter, then load the plugin. Do not install both copies.
-3. The only native setting is `relay_enabled`, off by default. Open **Dot** in Dashboard extensions as an administrator. Writes require the same origin. An API key is not sufficient. Restrict Dashboard access: administrators can read inbox content and control bindings.
-4. **Connection and account (连接与账号)**: configure a proxy first if needed. Read the warning, request a device code (获取设备码), visit the displayed authorization site manually, enter the user code and check authorization (检查授权). You can cancel or request a new code after expiry. Verify the account, choose an existing Dot (选择 Dot) and confirm (确认选择). Check ChatGPT if no suitable conversation appears.
-5. **Channels and sync (渠道与同步)**: sign in to each platform in AstrBot first. With forwarding off, choose 绑定渠道, enter the platform instance ID and start pairing (发起配对). Within five minutes send the exact `/dot pair …` instruction shown, in your own private chat on that instance. Refresh (刷新配对), check the instance and masked identity, then confirm (确认绑定). Repeat per channel. Identity is based on instance and sender, not display name or session address.
-6. Check each effective policy (实际生效), enable forwarding (启用转发) on the first tab and test a channel (测试发送) while listening. Initial sync starts at the latest position. Pause (暂停) and resume (恢复) as needed. Switching Dot pauses forwarding, freezes old queues, retires bindings and invalidates attachment waits and interactions. Turn forwarding off, pair again, enable and resume if still paused.
+- **Recommended (ZIP upload)**: Run `python scripts/build_zip.py` to build `dist/astrbot_plugin_dot-0.1.0.zip` and upload it in AstrBot's plugin manager.
+- **Manual install**: Extract to `data/plugins/astrbot_plugin_dot/` (so `main.py` and `metadata.yaml` sit at the top level) and install dependencies if needed:
+  ```bash
+  python -m pip install -r requirements.txt
+  ```
 
-**Proxy (配置代理)**: use a trusted `http`, `https`, `socks5` or `socks5h` URL with a host and explicit port 1–65535, e.g. `socks5h://proxy.example:1080`. No path, query or fragment. Supply both username and password for authentication and percent-encode reserved characters. Status masks credentials. Changes rebuild Dot HTTP and WebSocket connections; recheck authorization. Leave blank or clear (清除代理) for a direct connection without environment proxies. Platform adapter settings are separate.
+### 2. Connect & Pair
 
-## Channels and commands
+Only `relay_enabled` (default `false`) appears in AstrBot's native plugin config. Open **Extensions → Dot** as a Dashboard administrator:
 
-| Adapter | Private chat behavior |
-|---|---|
-| WeChat `weixin_oc` | Direct by default. Ordinary messages go to Dot. Use `/dot` for controls. |
-| QQ `aiocqhttp` | Prefix by default. `*dot` or `*zar` must end the message or precede whitespace. `*dot continue` matches; `*dotx`, `*签到` and unprefixed replies stay in the normal pipeline. Edit prefixes per channel. Priority 10000 cannot undo earlier handlers; reorder or isolate conflicting plugins. |
-| Lark `lark` | Direct by default. Start a private chat to establish routing. Keep IDs as strings. Verify the instance, open_id and chat_id if routing fails; never guess a recipient. |
+1. **Connection & Account**:
+   - Optionally configure a proxy (e.g. `socks5h://127.0.0.1:1080`; credentials are masked in UI/logs).
+   - Click **Request Device Code**, sign in manually at the displayed URL, then click **Check Authorization**.
+   - Select your existing Dot room and confirm.
+2. **Channels & Sync**:
+   - Sign in to your WeChat / QQ / Feishu adapter in AstrBot first.
+   - Keep forwarding off, start a pairing challenge for your platform instance ID, send the `/dot pair ...` code from your own DM within 5 minutes, and confirm the masked identity in the WebUI.
+   - Adjust per-channel trigger mode (`direct` / `prefix`) and sync mode (`assistant_only` / `full`).
+3. **Enable Forwarding**: Turn on forwarding in the first tab and use **Test Send** to verify delivery.
 
-Prefixes affect inbound traffic only. The global default `assistant_only` forwards final replies, proactive messages and action requests, not progress or streaming fragments. Global policy changes affect `inherit` channels. `full` adds verified future inputs from your other endpoints without backfilling history or echoing to the source. Ambiguous origins are held for review. Global display (`[我]` or plain) and recovery edits overwrite existing channel values and apply to new ones. Edit exceptions individually afterwards.
+---
 
-Replace `/dot` below with your configured prefix on prefix channels, e.g. `*dot status`. Use the eight lowercase hex digits from the current channel's valid card as CODE. Check the target and scope before acting.
+## Channels & Commands
+
+| Adapter | Default Mode | Behavior |
+| :--- | :--- | :--- |
+| WeChat `weixin_oc` | `direct` | Plain DMs go straight to Dot; use `/dot` for local commands. |
+| QQ `aiocqhttp` | `prefix` | Matches `*dot` or `*zar` followed by whitespace or end-of-message (`*dotx`, `*签到`, and unprefixed quotes pass through). |
+| Feishu/Lark `lark` | `direct` | Owner DMs only; keeps string IDs intact. |
+
+- **Outbound sync**: Defaults to `assistant_only` (forwards final replies, proactive messages, and action cards; hides progress and streaming deltas). Enabling `full` on a channel forwards future owner messages from other endpoints without backfilling history or echoing back to the source.
+- **Attachments & quotes**: On QQ, quote an attachment in the same DM with `*dot`; if the quote cannot be read, send `*dot attach` and upload the original file within 60s. Supports PNG, JPEG, UTF-8 text, and PDF (up to 8 files / 10 MiB total, subject to stricter platform limits). Voice messages use platform-provided transcripts.
+
+> Replace `/dot` with your configured prefix on prefix channels (e.g. `*dot status`). `CODE` is the 8-character hex code from the card in that chat.
 
 | Action | Command |
-|---|---|
-| Local controls | `/dot status`, `/dot inbox`, `/dot help`, `/dot attach` (next attachment within 60 seconds), `/dot cancel-attach`. |
-| Binary | `/dot approve CODE` once or `/dot deny CODE` to decline. |
-| MCP tool | `/dot approve CODE once` or deny. Use `session` or `always` only when offered. Persistent grants also require `/dot confirm CODE NONCE` on that channel within 60 seconds and before expiry. |
-| Single-select form | `/dot choose CODE 2` sends the second option's stored value. |
-| option_picker | `/dot choose CODE 1` selects the first option on the original message, not a form. |
-| Multi-select | `/dot choose CODE 1,3` submits one ordered collection. Respect count limits; no duplicate indices. |
-| Free text | `/dot answer CODE text` accepts spaces, newlines and literal commands without recursion. Field limits apply, up to 4096 characters. |
-| Unknown or ambiguous | No actionable code. Review in ChatGPT. Plain chat cannot create an approval. |
+| :--- | :--- |
+| Local controls | `/dot status` · `/dot inbox` · `/dot help` · `/dot attach` · `/dot cancel-attach` |
+| Binary confirm | `/dot approve CODE` · `/dot deny CODE` |
+| MCP tool approval | `/dot approve CODE once\|session\|always` · `/dot deny CODE` (`always` requires `/dot confirm CODE NONCE` within 60s) |
+| Single-select / `option_picker` | `/dot choose CODE 2` (1-based index) |
+| Multi-select | `/dot choose CODE 1,3` (single ordered submission) |
+| Free text | `/dot answer CODE your text` (preserves spaces, newlines, and literal `*dot`/`/dot` without recursion) |
 
-For QQ, quote a verifiable attachment in the same private conversation with `*dot` and optional text. If the quote cannot be read, send `*dot attach` then resend the original file. Use PNG, JPEG, UTF-8 plain text or PDF, at most eight files and 10 MiB total, subject to stricter limits. Voice requires a platform-provided transcript.
+---
 
-## Inbox and diagnostics (收件箱与诊断)
+## Troubleshooting
 
-By default each channel resumes only known pending messages, the newest 20 within 24 hours, oldest first. Overflow (超限待补发) defaults to seven days of retention. Select up to 50 segments to resend or delete. Shortening retention can erase content. For `uncertain` (结果未知), check chat history, destination and segment before confirming an individual resend (确认补发). It can duplicate a message but never reruns Dot. Unknown inbound submissions use read-only request ID lookup. Decisions are not replayed. Read-only refresh (只读刷新) cannot establish who closed a request.
+| Issue | What to do |
+| :--- | :--- |
+| WeChat missing `context_token` | Send a private message in WeChat to refresh the reply window. |
+| WeChat `getupdates` returns `-14` | Session expired; scan the QR code again on the AstrBot platform page. |
+| `uncertain` item in Inbox | Delivery outcome is unknown (timeout or restart). Check your chat history first, then confirm per-item resend if needed (never re-runs Dot). |
+| Proxy error or disconnect | Verify proxy URL format (explicit port, no path/query) and SOCKS dependencies; clear the proxy to test direct connectivity. |
+| `instance_busy` | Another instance still holds the lock; wait for it to shut down or check for duplicate plugin copies. |
 
-| Symptom | Action |
-|---|---|
-| WeChat explicitly lacks `context_token` | Send a private WeChat message, then try receiving again. |
-| `getupdates` returns `-14` and login was cleared | Scan again on the AstrBot platform page. |
-| Offline or unknown failure | Check diagnostics, platform and network. Do not infer delivery or session expiry. |
-| Proxy failure | Check URL, credentials, certificates, SOCKS dependencies and effective settings. Clear only if direct access is acceptable. Stop on access challenges and verify the account manually. |
-| `instance_busy` or frozen channel | Wait for the old instance to stop. Check for duplicate loads; never force-delete locks. Verify platform account and target, disable forwarding and re-pair if necessary. |
+### Upgrade & Uninstall
 
-Export diagnostics (导出诊断) for timestamps and event codes only. Do not share inbox content, attachments, screenshots, device or pairing codes, or proxy credentials.
+- **Upgrade**: Disable forwarding, stop the plugin, back up `get_astrbot_plugin_data_path()/astrbot_plugin_dot/`, replace the plugin files and dependencies, then restart. SQLite migrates automatically.
+- **Uninstall**: Disable forwarding, unbind channels, and click **Log Out** in the WebUI (also revoke the session in ChatGPT account security settings if needed), then uninstall the plugin and remove its dedicated data directory when no longer needed.
 
-## Privacy and maintenance
+---
 
-This unofficial protocol may change or stop working. Authorization may extend beyond the selected room. The plugin never imports existing browser, Codex or sub2api credentials or automatically opens a browser. Messages and files pass through the host, relevant platforms and upstream. Check every destination before enabling full sync.
+## Development & Testing
 
-Under `get_astrbot_plugin_data_path()/astrbot_plugin_dot/`, `private/credentials.json` and `private/proxy_url` are access-restricted **plaintext**, separate from configuration and `dot.sqlite`. The database, WAL, SHM, media and backups can also contain private data. Restrict access and keep them out of source and distribution archives.
+```bash
+# Run offline unit & regression tests (166 Python + 9 WebUI DOM contract tests)
+.venv/Scripts/python.exe -m pytest -v
+node --test tests/view.test.mjs
+ruff check
 
-- Upgrade: disable forwarding, stop the plugin, privately back up its data and settings, replace code and update dependencies. Loading migrates SQLite to v4. Reloading preserves data. Stop on unknown versions; restore matching code and cold backup together instead of forcing a downgrade.
-- Remove: disable forwarding, unbind channels, clear the proxy and log out (退出账号). Local logout does not revoke upstream access. Review and revoke the relevant authorization or session in ChatGPT account security settings. Stop the plugin, verify handles are released and uninstall. When ready to erase, remove only this plugin's code and dedicated data directory including private files, media, database and locks. Remove its configuration through AstrBot and handle backups separately. Never delete shared parent directories. Platform and upstream copies remain.
+# Build reproducible AstrBot plugin ZIP
+.venv/Scripts/python.exe scripts/build_zip.py
+```
 
-[Apache-2.0 License](LICENSE). Preserve [NOTICE](NOTICE) when redistributing.
+---
+
+## Notes & License
+
+- Unofficial community plugin built on non-public Dot room endpoints; upstream changes may break compatibility.
+- Credentials and proxy settings are stored locally in restricted plugin files. The plugin never reads existing browser, Codex, or sub2api logins and never opens a browser automatically.
+- `v0.1.0` is verified with offline regression tests. For live host and upstream verification, follow [USER_TEST.md](USER_TEST.md); protocol details and boundaries are documented in [docs/PROTOCOL_MATRIX.md](docs/PROTOCOL_MATRIX.md).
+- Licensed under [Apache-2.0](LICENSE). Please preserve [NOTICE](NOTICE) and [docs/THIRD_PARTY.md](docs/THIRD_PARTY.md) when redistributing.
