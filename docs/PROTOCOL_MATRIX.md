@@ -6,7 +6,7 @@
 
 - W：[wechat2dot 固定提交](https://github.com/AndreLYL/wechat2dot/tree/e850872bb861e8e4242b2b99117597e8c2bbe052)，MIT。直接核对 `wechat2dot/dot/{auth,client,live}.py`、LICENSE、NOTICE.txt。独立实现网络、权限、持久化、状态机与同步；声明见 [THIRD_PARTY.md](THIRD_PARTY.md)。
 - A：[AstrBot v4.30.0](https://github.com/AstrBotDevs/AstrBot/tree/v4.30.0) 的 `astrbot/api/web.py`、`core/star/context.py`、`core/config/default.py`、`dashboard/api/plugins.py`；另核对 [固定快照](https://github.com/AstrBotDevs/AstrBot/tree/65c00a75a3c047bea3f080fc140c0a655efc3254) 的 `dashboard/api/{plugins,auth}.py` 和 `core/config/astrbot_config.py`。参考[插件页](https://docs.astrbot.app/dev/star/guides/plugin-views/plugin-page.html)及 [Web API](https://docs.astrbot.app/dev/star/guides/plugin-views/web-api.html)。下限为工程目标，不是实机兼容声明。
-- B：交接包 `EVIDENCE.md` 对 Beeper `d8ae68f10f7d308bf11ef45f010650cc317ce94a` 的行为说明。仅区分单选表单和 option_picker，不引入 AGPL 源码。
+- B：参考 [Beeper 固定提交](https://github.com/beeper/chatgpt-dots/blob/d8ae68f10f7d308bf11ef45f010650cc317ce94a/pkg/chatgpt/client.go) 的主 Dot 发现报文及表单行为，不引入 AGPL 源码。
 - S：`SPEC.md`、`CODEX_WORKFLOW.md`、`TEST_PLAN.md`、`UI_NOTION.md` 的本地约束；H：通用结构假设或保守限制。所有测试使用合成身份、报文和临时数据。
 
 | 能力与生产入口 | 依据和实现范围 | 离线证据 | 用户实测或后续缺口 |
@@ -16,7 +16,7 @@
 | `dot.transport` | W/S。固定 HTTPS 域名和路径，无环境代理、Cookie、重定向或备用模型；系统 DNS、默认 TLS 证书校验，未移植自定义 resolver | `test_native_transport_host_cookie_redirect_boundary` | 用户环境 DNS、证书及访问限制待测；遇质询停止，核查后由管理员重新授权 |
 | `dot.auth` | W `device_start/device_complete`。用户触发 usercode、手动轮询 token、授权码交换；仅首次响应显示短码。H：最长 900 秒，接受更短 `expires_in` | `test_device_*`、`test_cancel_in_flight` | 手动授权、取消、过期；确认可访问已有 Dot，普通 OAuth 成功不证明房间权限 |
 | `dot.credentials` | W/S。仅解析 TLS 交换取得的 access token 声明用于身份比对，不作宿主鉴权或独立验签。H：`chatgpt_account_id` 为工作区作用域，存在 `workspace_id`/`chatgpt_user_id` 时另固定；刷新必须返回新 refresh token | `test_t15_*`、`test_challenge_survives_restart_until_manual_login` | 真实声明、轮换及错误码待核；不完整或结果未知保留旧凭据并暂停，禁止自动重放 |
-| `DotClient.list_rooms/select` | W `/tbo`、`messaging_room_preview.members`、`aeon_id` 和 `account_user_id`，不采信 role。H：只接受一名 Dot 和一名人类，不据此证明人类就是本人 | `test_members_not_role_and_identity`、`test_t15_diagnostics_and_room_scope` | 对照本人已有 Dot 和成员字段。多人、成员信息不完整时拒绝；仅 full 可按下述来源规则转发已核实的本人输入 |
+| `DotClient.discover_rooms/select` | W `/tbo` 单项校验；无可用项时按 B 核对 `/tbo/primary`、`/tbo/by-thread/{thread}` 和 `/messaging/rooms/{room}`。只接受一名 Dot 和一名人类，不据此证明人类就是本人。账号或工作区不符则中止 | `test_members_not_role_and_identity`、`test_empty_list_primary_requires_confirmation_and_revalidation` | 主 Dot 须手动确认。真实接口可用性待测，未证实列表翻页参数，报告 `has_more` 时不自动绑定 |
 | `submit/lookup_by_request_id` | W `/messaging/rooms/{room}/messages`，同一 request_id 与 idempotency_token；H：回执须为消息对象或 message 包装且 ID 匹配。回查只读历史，不猜专用端点 | `test_submit_and_readonly_lookup`、`test_t09a_*` | 未命中保留 uncertain，不重跑；回查遇首个命中页即停，尚未穷举跨页冲突 |
 | `incremental`、`DotLive` | W `before` 分页、`/celsius/ws/user`、`ws.chatgpt.com`、`calpico-chatgpt-messaging`。订阅确认与目标房间通知触发 REST 校准。H：每页 32，最多 100 页，缺游标中止 | `test_incremental_pagination_and_gap`、`test_live_reconnect_reconciles_and_filters` | 真实 WS 握手、更新顺序、同 ID 内容变化和超长离线窗口待验证 |
 | `DotAttachment.validate` | W 文件引用；H：默认 10 MiB，PNG/JPEG、UTF-8 纯文本、PDF，调用方可进一步收紧。仅 ID 时读元数据并限制字节流 | `test_attachment_limits_before_submission`、T10 | 平台真实限额、文件域名和元数据待测 |

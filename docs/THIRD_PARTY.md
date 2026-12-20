@@ -4,7 +4,7 @@
 
 `httpx[socks]` 引入 `socksio`，WebSocket SOCKS 代理使用 `python-socks[asyncio]`，均由用户环境安装，未复制依赖源码。依赖范围见 [requirements.txt](../requirements.txt)，具体版本及许可以安装的各自发行包为准。
 
-Beeper `chatgpt-dots`（AGPL-3.0，`d8ae68f10f7d308bf11ef45f010650cc317ce94a`）仅依据交接记录区分 `elicitation` 和 `option_picker` 行为，未复制、翻译或打包其源码。表单、集合与选择器的假设及待测项见[协议矩阵](PROTOCOL_MATRIX.md)。
+Beeper `chatgpt-dots`（AGPL-3.0，`d8ae68f10f7d308bf11ef45f010650cc317ce94a`）用于核对主 Dot 发现及房间校验的报文字段，以及 `elicitation` 和 `option_picker` 行为，不打包其源码。协议假设及待测项见[协议矩阵](PROTOCOL_MATRIX.md)。
 
 协议参考：AndreLYL/wechat2dot `e850872bb861e8e4242b2b99117597e8c2bbe052`。此处按公开报文重写为异步 HTTPX、WebSocket 和独立凭据实现，未集成其微信、音频、二维码、MCP 或隧道组件。Beeper 仅作行为参考，无 AGPL 源码。AstrBot 由宿主提供；运行依赖 httpx（BSD-3-Clause）、其传递依赖 httpcore（BSD-3-Clause）和 websockets（BSD-3-Clause）由安装器单独安装，不打包分发。
 

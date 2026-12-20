@@ -200,6 +200,69 @@ async def test_migration_wal_and_rollback(tmp_path):
     db.close()
 
 
+async def test_theme_is_validated_and_restored(plugin):
+    send = plugin.management.dispatch
+    assert (await send(request("status"), "status"))[1]["theme"] == "host"
+    for mode in ("light", "dark", "host"):
+        assert (await send(request("theme", {"theme": mode}), "theme"))[0] == 200
+        assert (await send(request("theme", {"theme": "unknown"}), "theme"))[0] == 409
+        assert (await send(request("theme", {"theme": "dark"}, "other"), "theme"))[0] == 403
+        assert (await send(request("status"), "status"))[1]["theme"] == mode
+
+
+def primary_responses():
+    return [{"items": []},
+            {"selection": {"available": True, "thread_id": "t", "aeon_id": "dot", "messaging_room_id": "r"}},
+            {"status": "active", "id": "dot", "active_root_thread_id": "t", "messaging_room_id": "r",
+             "display_name": "Primary"},
+            {"type": "DM", "app_source": "chatgpt:messaging", "id": "r", "aeon_id": "dot",
+             "members": [{"account_user_id": "me"}, {"account_user_id": "bot", "aeon_id": "dot"}]}]
+
+
+async def test_empty_list_primary_requires_confirmation_and_revalidation(plugin, network):
+    await plugin.store.authorize(tokens(), 0, lambda: True)
+    send = plugin.management.dispatch
+    plugin.login.state = "authorized"
+    network.responses.extend(primary_responses())
+    status, result = await send(request("device/poll", {}), "device/poll")
+    assert status == 200 and result["discovery"]["primary"] and not plugin.db.binding()
+    assert result["rooms"] == [{"id": "r", "name": "Primary"}]
+    assert [url.split("/backend-api")[1] for _, url, _ in network.calls] == [
+        "/tbo", "/tbo/primary", "/tbo/by-thread/t", "/messaging/rooms/r"]
+    bad = primary_responses()
+    bad[-1]["members"][1]["aeon_id"] = "other"
+    network.responses.extend(bad)
+    assert (await send(request("select", {"room_id": "r"}), "select"))[0] == 409
+    assert not plugin.db.binding()
+    network.responses.extend(primary_responses())
+    assert (await send(request("select", {"room_id": "r"}), "select"))[0] == 200
+    assert plugin.db.binding() == ("a", "w", "r", "dot")
+
+
+async def test_login_skips_bad_rows_but_never_guesses_or_swallows_errors(plugin, network):
+    await plugin.store.authorize(tokens(), 0, lambda: True)
+    plugin.login.state = "authorized"
+    send = plugin.management.dispatch
+    row = rooms()["items"][0]
+    network.responses.extend([
+        {"items": [row, dict(row, id="other", messaging_room_id="r2")]},
+        {"items": [None, {"id": "hidden"}, {"messaging_room_id": "bad"}, row]},
+        {"items": [row], "has_more": True},
+        {"items": [row, {"workspace_id": "wrong"}]},
+        OSError("private-body"), {"items": []}, {"selection": None}])
+    for count in (2, 1, 1):
+        _, result = await send(request("device/poll", {}), "device/poll")
+        assert len(result["rooms"]) == count and not plugin.db.binding()
+        if result["discovery"]["total"] == 4:
+            assert result["discovery"]["invalid"] == 2 and result["discovery"]["missing_room"] == 1
+    for error in ("account_drift", "temporarily_unavailable"):
+        assert (await send(request("device/poll", {}), "device/poll"))[1] == {
+            "state": "authorized", "room_error": error}
+        assert (await send(request("diagnostics"), "diagnostics"))[1]["events"][0]["code"] == error
+    assert (await send(request("rooms", {}), "rooms"))[1]["rooms"] == []
+    assert not plugin.db.binding()
+
+
 async def test_webui_login_select_enable_disable(plugin, network, config):
     now = [10]
     plugin.login.clock = lambda: now[0]
