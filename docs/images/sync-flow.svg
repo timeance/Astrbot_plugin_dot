@@ -1,0 +1,95 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="710" viewBox="0 0 960 710" role="img" aria-labelledby="title desc">
+  <title id="title">同步、防重与恢复</title>
+  <desc id="desc">展示消息发往 Dot 时的防重回查，以及 Dot 回复同步回各聊天渠道时的回显抑制与异常恢复机制。</desc>
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" markerWidth="6" markerHeight="6" refX="9" refY="5" orient="auto">
+      <path fill="#5a7a6b" d="M0 0 10 5 0 10Z"/>
+    </marker>
+    <style>
+      text { font-family: Inter, "Microsoft YaHei", "PingFang SC", sans-serif; fill: #343e39; font-size: 18px }
+      .title { font-size: 27px; font-weight: 600 }
+      .tag { font-size: 15px; fill: #526e62 }
+      .note { font-size: 15px; fill: #566461 }
+      .line { stroke: #5a7a6b; stroke-width: 1.8; fill: none; marker-end: url(#arrow) }
+      .warn { fill: #fdf4f2; stroke: #d8a59e }
+    </style>
+  </defs>
+
+  <rect width="960" height="710" fill="#f8f6f2"/>
+  <text x="40" y="54" class="title">02　同步、防重与恢复</text>
+  <text x="920" y="51" class="tag" text-anchor="end">超时只回查 · 未知不重投</text>
+  <path d="M40 74H920" stroke="#cec9c0"/>
+
+  <!-- Left: Inbound -->
+  <rect x="40" y="100" width="420" height="466" rx="2" fill="#fefdfb" stroke="#b8c9bd"/>
+  <path fill="#e6eef1" d="M41 101H459V150H41Z"/>
+  <text x="62" y="132" style="font-size:20px;font-weight:500;fill:#435f70">发往 Dot</text>
+
+  <g text-anchor="middle">
+    <rect x="72" y="172" width="356" height="58" rx="2" fill="#edf2ed" stroke="#b8cabf"/>
+    <text x="250" y="198">1. 先记录唯一请求编号</text>
+    <text x="250" y="219" class="note">防止重复发送同一条消息</text>
+
+    <path class="line" d="M250 230V260"/>
+    <rect x="72" y="264" width="356" height="52" rx="2" fill="#fffefd" stroke="#b8cabf"/>
+    <text x="250" y="296">2. 提交到 Dot 主房间</text>
+
+    <path class="line" d="M165 316V354"/>
+    <path class="line" d="M335 316V354"/>
+    <rect x="72" y="358" width="168" height="68" rx="2" fill="#d7e6dc"/>
+    <text x="156" y="388">收到回执</text>
+    <text x="156" y="412" class="note">完成关联</text>
+
+    <rect x="256" y="358" width="172" height="68" rx="2" fill="#efe7dc" stroke="#c8baa6"/>
+    <text x="342" y="388">超时或重启</text>
+    <text x="342" y="412" class="note">按原编号回查</text>
+
+    <path class="line" d="M342 426V464"/>
+    <rect x="72" y="468" width="356" height="72" rx="2" class="warn"/>
+    <text x="250" y="498">查到即关联 · 未查到标为待核实</text>
+    <text x="250" y="523" class="note">绝不自动新建请求重跑 Dot</text>
+  </g>
+
+  <!-- Right: Outbound -->
+  <rect x="492" y="100" width="428" height="466" rx="2" fill="#fefdfb" stroke="#b8c9bd"/>
+  <path fill="#e2ebe4" d="M493 101H919V150H493Z"/>
+  <text x="514" y="132" style="font-size:20px;font-weight:500;fill:#365849">同步回聊天</text>
+
+  <g text-anchor="middle">
+    <rect x="524" y="172" width="364" height="58" rx="2" fill="#edf2ed" stroke="#b8cabf"/>
+    <text x="706" y="198">1. 实时监听 + 增量校准</text>
+    <text x="706" y="219" class="note">隐藏生成进度，只发最终结果与提醒</text>
+
+    <path class="line" d="M706 230V260"/>
+    <rect x="524" y="264" width="364" height="58" rx="2" fill="#fffefd" stroke="#b8cabf"/>
+    <text x="706" y="290">2. 按渠道过滤并去重</text>
+    <text x="706" y="311" class="note">仅 Dot / 完整同步 · 不回显原渠道</text>
+
+    <path class="line" d="M706 322V352"/>
+    <rect x="524" y="356" width="364" height="50" rx="2" fill="#fffefd" stroke="#b8cabf"/>
+    <text x="706" y="387">3. 分段投递到对应私聊</text>
+
+    <path class="line" d="M582 406V444"/>
+    <path class="line" d="M706 406V444"/>
+    <path class="line" d="M830 406V444"/>
+
+    <rect x="524" y="448" width="114" height="92" rx="2" fill="#d7e6dc"/>
+    <text x="581" y="486">调用成功</text>
+    <text x="581" y="514" class="note">标记已发</text>
+
+    <rect x="649" y="448" width="114" height="92" rx="2" fill="#efe7dc" stroke="#c8baa6"/>
+    <text x="706" y="486">目标异常</text>
+    <text x="706" y="514" class="note">冻结待查</text>
+
+    <rect x="774" y="448" width="114" height="92" rx="2" class="warn"/>
+    <text x="831" y="486">结果未知</text>
+    <text x="831" y="514" class="note">人工确认</text>
+  </g>
+
+  <!-- Bottom Strip -->
+  <rect x="40" y="592" width="880" height="90" rx="2" fill="#efe7dc" stroke="#c8baa6"/>
+  <text x="64" y="625" style="font-weight:500">恢复与补发规则</text>
+  <text x="896" y="625" text-anchor="end" class="tag">默认自动补发 24 小时内最新 20 条 · 超限保留 7 天</text>
+  <path d="M64 639H896" stroke="#d4c7b4"/>
+  <text x="64" y="666" class="note">• 微信窗口失效 → 私聊发消息唤醒　　• 微信登录失效 → 平台页重扫　　• 未知结果 → 排除批量，逐条核对后再补发</text>
+</svg>

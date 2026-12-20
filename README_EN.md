@@ -22,7 +22,7 @@
 `astrbot_plugin_dot` is a private-chat relay plugin for AstrBot v4.30.0+. It connects your WeChat, QQ, and Feishu/Lark DMs to **one existing ChatGPT Dot conversation**.
 
 - **Pure relay & sync**: All conversation context stays in Dot. The plugin does not call general LLMs, inject personas/history, or handle group chats.
-- **Multi-channel coexistence**: WeChat defaults to `direct`, QQ defaults to strict prefixes (`*dot` / `*zar`) so unmatched messages keep flowing to your existing AstrBot plugins, and Feishu/Lark shares the same channel abstraction.
+- **Multi-channel coexistence**: WeChat defaults to `direct`, QQ defaults to strict prefixes (`*dot` / `!dot`, customizable) so unmatched messages keep flowing to your existing AstrBot plugins, and Feishu/Lark shares the same channel abstraction.
 - **Structured interactions (D1)**: Supports binary confirmations, Codex MCP tool approvals (with 2nd confirmation for persistent scopes), single-select forms, `option_picker`, multi-select, and free-text inputs.
 - **Dedicated Notion-style WebUI**: Native config keeps only the `relay_enabled` toggle. Login, channels, proxy, inbox, and diagnostics live in a light 3-tab AstrBot plugin page.
 - **Built-in proxy support**: Supports HTTP, HTTPS, SOCKS5, and SOCKS5H proxies for both Dot HTTP requests and WebSocket live updates.
@@ -31,44 +31,17 @@
 
 ## How It Works
 
-### 1. Architecture & Multi-Channel Routing
+Private chats from WeChat, QQ, and Feishu enter AstrBot and pass through the plugin's routing gate: matched messages go to the sync engine and your existing Dot room (optionally via proxy), while unmatched messages stay in your normal AstrBot plugin pipeline.
 
-```mermaid
-flowchart LR
-  WX["WeChat DM<br/>weixin_oc · direct"] --> P["AstrBot DotPlugin<br/>Priority 10000"]
-  QQ["QQ DM<br/>aiocqhttp · *dot / *zar"] --> P
-  FS["Feishu/Lark DM<br/>lark · string IDs"] --> P
+![System architecture and multi-channel routing](docs/images/architecture.svg)
 
-  P -->|"Unmatched / Non-owner"| OTHER["Existing AstrBot Plugins"]
-  P -->|"Matched & intercepted"| CORE["Routing & Sync Engine<br/>SQLite WAL · cursors / queue / inbox"]
-  UI["3-Tab WebUI<br/>Connection / Channels / Inbox"] <--> CORE
+Inbound submissions persist a stable `request_id` before calling Dot so timeouts or restarts perform a read-only lookup instead of re-running Dot; outbound delivery verifies senders via the room member table and isolates uncertain deliveries.
 
-  CORE -->|"Native DotClient"| PROXY["Optional Proxy<br/>HTTP / HTTPS / SOCKS5 / SOCKS5H"]
-  PROXY -->|"HTTPS + WebSocket"| DOT["Existing OpenAI Dot Room<br/>Single Source of Context"]
-```
+![Inbound/outbound sync, echo suppression, and recovery](docs/images/sync-flow.svg)
 
-### 2. Deduplication & D1 Interaction State Machine
+Validated upstream structured requests are rendered as 8-character short-code cards and guarded by an atomic `open -> submitting` state machine so concurrent WeChat/QQ responses submit at most once.
 
-```mermaid
-flowchart TD
-  subgraph MSG["Message Reliability & Recovery"]
-    IN["Owner DM Inbound"] -->|"Persist request_id"| SUB["Submit to Dot"]
-    SUB -->|"Timeout / Restart"| LOOKUP["Read-only lookup by request_id"]
-    LOOKUP -->|"Not found"| IN_U["Keep uncertain · Never re-run Dot"]
-    LIVE["Dot Live + Incremental Fetch"] --> OUT["Per-channel outbound (assistant_only / full)"]
-    OUT -->|"send_message=True"| OK["sent_called"]
-    OUT -->|"False / Invalid target"| FRZ["Freeze channel"]
-    OUT -->|"Timeout / Error / Restart"| OUT_U["uncertain inbox · manual confirm only"]
-  end
-
-  subgraph D1["D1 Structured Interactions (At-Most-Once)"]
-    O["open (short code)"] -->|"MCP always"| C["60s 2nd confirm"]
-    C --> S["submitting (atomic)"]
-    O --> S
-    S -->|"applied"| DONE["submitted"]
-    S -->|"401 / Timeout / Restart"| U["uncertain (read-only refresh · no replay)"]
-  end
-```
+![D1 structured interactions and once-only protection](docs/images/interactions.svg)
 
 ---
 
@@ -103,7 +76,7 @@ Only `relay_enabled` (default `false`) appears in AstrBot's native plugin config
 | Adapter | Default Mode | Behavior |
 | :--- | :--- | :--- |
 | WeChat `weixin_oc` | `direct` | Plain DMs go straight to Dot; use `/dot` for local commands. |
-| QQ `aiocqhttp` | `prefix` | Matches `*dot` or `*zar` followed by whitespace or end-of-message (`*dotx`, `*签到`, and unprefixed quotes pass through). |
+| QQ `aiocqhttp` | `prefix` | Matches `*dot` or `!dot` followed by whitespace or end-of-message (`*dotx`, `*签到`, and unprefixed quotes pass through). |
 | Feishu/Lark `lark` | `direct` | Owner DMs only; keeps string IDs intact. |
 
 - **Outbound sync**: Defaults to `assistant_only` (forwards final replies, proactive messages, and action cards; hides progress and streaming deltas). Enabling `full` on a channel forwards future owner messages from other endpoints without backfilling history or echoing back to the source.

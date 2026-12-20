@@ -22,7 +22,7 @@
 `astrbot_plugin_dot` 是一个面向 AstrBot v4.30.0+ 的私聊桥接插件：把你自己的微信、QQ、飞书私聊接到 **一个已有的 ChatGPT Dot 主对话**。
 
 - **只做通信与同步**：唯一上下文在 Dot 中，插件不调用普通 LLM、不拼接人格或知识库，也不处理群聊。
-- **多渠道共存**：微信默认直通（`direct`），QQ 默认严格前缀（`*dot` / `*zar`），未命中消息继续走你原有的 AstrBot 插件；飞书单聊复用同一套路由抽象。
+- **多渠道共存**：微信默认直通（`direct`），QQ 默认严格前缀（`*dot` / `!dot`，可自定义），未命中消息继续走你原有的 AstrBot 插件；飞书单聊复用同一套路由抽象。
 - **完整交互支持**：支持二元确认、Codex MCP 工具审批（持久授权二次确认）、单选表单、`option_picker`、多选和自由输入。
 - **独立管理页**：原生配置仅保留 `relay_enabled` 总开关，完整配置（登录、渠道、代理、收件箱、诊断）都在 AstrBot 扩展页中的浅色 Notion 风格 WebUI 里完成。
 - **内置网络代理**：支持 HTTP / HTTPS / SOCKS5 / SOCKS5H 代理，同时作用于 Dot 的 HTTP 与 WebSocket 连接。
@@ -31,44 +31,17 @@
 
 ## 工作原理
 
-### 1. 整体架构与多渠道路由
+微信、QQ 和飞书私聊经由 AstrBot 进入插件：命中规则的私聊消息进入同步引擎并通过可选代理连接已有 Dot，未命中的消息继续留给原有插件。
 
-```mermaid
-flowchart LR
-  WX["微信私聊<br/>weixin_oc · direct"] --> P["AstrBot DotPlugin<br/>优先级 10000"]
-  QQ["QQ 私聊<br/>aiocqhttp · *dot / *zar"] --> P
-  FS["飞书单聊<br/>lark · 字符串 ID"] --> P
+![系统架构与多渠道路由](docs/images/architecture.svg)
 
-  P -->|"未命中 / 非本人"| OTHER["原有 AstrBot 插件流程"]
-  P -->|"命中并拦截"| CORE["路由与同步引擎<br/>SQLite WAL · 游标 / 队列 / 收件箱"]
-  UI["独立 WebUI 三标签页<br/>连接与账号 / 渠道与同步 / 收件箱与诊断"] <--> CORE
+上行提交前持久化 `request_id`，遇到超时或重启只做只读回查、绝不重跑 Dot；下行同步按房间成员表核验发送者，分别按渠道策略投递并隔离未知结果。
 
-  CORE -->|"原生 DotClient"| PROXY["可选代理<br/>HTTP / HTTPS / SOCKS5 / SOCKS5H"]
-  PROXY -->|"HTTPS + WebSocket"| DOT["已有 OpenAI Dot 房间<br/>唯一上下文"]
-```
+![出入站同步、防回环与异常恢复](docs/images/sync-flow.svg)
 
-### 2. 消息防重与 D1 交互状态机
+来自上游的结构化请求经白名单校验后生成 8 位短编号卡片，通过原子状态切换保证同一决定在多渠道并发下最多提交一次。
 
-```mermaid
-flowchart TD
-  subgraph MSG["消息防重与恢复"]
-    IN["私聊上行"] -->|"持久化 request_id"| SUB["提交 Dot"]
-    SUB -->|"超时/重启"| LOOKUP["按 request_id 只读回查"]
-    LOOKUP -->|"未命中"| IN_U["标为 uncertain · 不重跑 Dot"]
-    LIVE["Dot 实时 + 增量拉取"] --> OUT["按渠道出站 (assistant_only / full)"]
-    OUT -->|"send_message=True"| OK["sent_called"]
-    OUT -->|"False / 地址无效"| FRZ["冻结该渠道"]
-    OUT -->|"超时/异常/重启"| OUT_U["进入 uncertain 收件箱 · 仅单条确认补发"]
-  end
-
-  subgraph D1["D1 结构化交互（最多提交一次）"]
-    O["open (短编号)"] -->|"MCP always"| C["60s 二次确认"]
-    C --> S["submitting (原子切换)"]
-    O --> S
-    S -->|"applied"| DONE["submitted"]
-    S -->|"401 / 超时 / 重启"| U["uncertain (只读刷新 · 不重放)"]
-  end
-```
+![D1 结构化交互与一次提交保护](docs/images/interactions.svg)
 
 ---
 
@@ -103,7 +76,7 @@ flowchart TD
 | 平台 | 默认模式 | 说明 |
 | :--- | :--- | :--- |
 | 微信 `weixin_oc` | `direct` | 私聊正文直接进入 Dot，管理命令使用 `/dot`。 |
-| QQ `aiocqhttp` | `prefix` | 默认 `*dot` / `*zar` + 空白或结尾触发（`*dotx`、`*签到`、无前缀引用留给原插件）。 |
+| QQ `aiocqhttp` | `prefix` | 默认 `*dot` / `!dot` + 空白或结尾触发（`*dotx`、`*签到`、无前缀引用留给原插件）。 |
 | 飞书 `lark` | `direct` | 仅限本人单聊，全程保留字符串 ID。 |
 
 - **出站同步**：默认 `assistant_only`（只发 Dot 最终回复、主动消息和交互卡片，过滤进度与流式增量）。单渠道切到 `full` 后会同步今后来自其他端的本人提问，不补抄历史，也不向原渠道回显。

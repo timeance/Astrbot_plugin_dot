@@ -1,0 +1,104 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="770" viewBox="0 0 960 770" role="img" aria-labelledby="title desc">
+  <title id="title">架构与多渠道路由</title>
+  <desc id="desc">微信、QQ、飞书私聊经由 AstrBot 进入插件；命中规则的消息通过可选网络代理连接已有 Dot，未命中的消息继续走原有插件。</desc>
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" markerWidth="6" markerHeight="6" refX="9" refY="5" orient="auto-start-reverse">
+      <path fill="#5a7a6b" d="M0 0 10 5 0 10Z"/>
+    </marker>
+    <style>
+      text { font-family: Inter, "Microsoft YaHei", "PingFang SC", sans-serif; fill: #343e39; font-size: 18px }
+      .title { font-size: 27px; font-weight: 600 }
+      .tag { font-size: 15px; fill: #526e62 }
+      .note { font-size: 15px; fill: #566461 }
+      .line { stroke: #5a7a6b; stroke-width: 1.8; fill: none; marker-end: url(#arrow) }
+      .dashed { stroke-dasharray: 6 5 }
+    </style>
+  </defs>
+
+  <rect width="960" height="770" fill="#f8f6f2"/>
+  <text x="40" y="54" class="title">01　架构与多渠道路由</text>
+  <path class="line" d="M648 46H686"/>
+  <text x="698" y="51" class="tag">默认路径</text>
+  <path class="line dashed" d="M788 46H826"/>
+  <text x="838" y="51" class="tag">可选 / 放行</text>
+  <path d="M40 74H920" stroke="#cec9c0"/>
+
+  <!-- Top: AstrBot -->
+  <rect x="40" y="98" width="880" height="136" fill="#e6eef1" rx="2"/>
+  <text x="62" y="129" style="fill:#435f70;font-weight:500">AstrBot　/　私聊入口与管理页</text>
+  <path d="M62 143H898 M274 156V214 M490 156V214 M706 156V214" stroke="#c0d2dc"/>
+  <g text-anchor="middle">
+    <text x="167" y="180">微信私聊</text>
+    <text x="167" y="206" class="note">默认直通</text>
+    <text x="382" y="180">QQ 私聊</text>
+    <text x="382" y="206" class="note">前缀触发（*dot）</text>
+    <text x="598" y="180">飞书单聊</text>
+    <text x="598" y="206" class="note">默认直通</text>
+    <text x="802" y="180">插件管理页</text>
+    <text x="802" y="206" class="note">三标签 WebUI</text>
+  </g>
+
+  <path class="line" d="M167 234V276"/>
+  <path class="line" d="M382 234V276"/>
+  <path class="line" d="M598 234V276"/>
+  <path class="line" marker-start="url(#arrow)" d="M802 238V276"/>
+
+  <!-- Middle: Plugin -->
+  <rect x="40" y="280" width="880" height="314" rx="2" fill="#edf2ed" stroke="#9fb8a9"/>
+
+  <g fill="#fffefd" stroke="#b8cabf">
+    <rect x="62" y="302" width="446" height="54" rx="2"/>
+    <rect x="530" y="302" width="154" height="54" rx="2" fill="none" stroke="#8aa0ac" stroke-dasharray="6 5"/>
+    <rect x="706" y="302" width="192" height="54" rx="2"/>
+  </g>
+  <g text-anchor="middle">
+    <text x="285" y="335">私聊身份与前缀路由（命中即拦截）</text>
+    <text x="607" y="335" style="fill:#435f70">原有插件（放行）</text>
+    <text x="802" y="335">管理员权限校验</text>
+  </g>
+  <path class="line dashed" d="M508 329H526"/>
+
+  <path class="line" d="M285 356V384"/>
+  <path class="line" d="M802 356V384"/>
+  <rect x="62" y="388" width="836" height="72" rx="2" fill="#d7e6dc"/>
+  <g text-anchor="middle">
+    <text x="480" y="419" style="font-size:21px;font-weight:500;fill:#365849">astrbot_plugin_dot　/　通信转发与同步核心</text>
+    <text x="480" y="446" class="note">只做转发与同步 · 不维护 AI 上下文 · 不接群聊</text>
+  </g>
+
+  <g marker-start="url(#arrow)">
+    <path class="line" d="M160 464V490"/>
+    <path class="line" d="M373 464V490"/>
+    <path class="line" d="M587 464V490"/>
+    <path class="line" d="M800 464V490"/>
+  </g>
+  <g fill="#fffefd" stroke="#b8cabf">
+    <rect x="62" y="494" width="196" height="76" rx="2"/>
+    <rect x="275" y="494" width="196" height="76" rx="2"/>
+    <rect x="489" y="494" width="196" height="76" rx="2"/>
+    <rect x="702" y="494" width="196" height="76" rx="2"/>
+  </g>
+  <g text-anchor="middle">
+    <text x="160" y="525">配对与附件</text>
+    <text x="160" y="551" class="note">限时配对 · 引用 / attach</text>
+    <text x="373" y="525">本地队列与游标</text>
+    <text x="373" y="551" class="note">防重 · 补发 · 收件箱</text>
+    <text x="587" y="525">结构化交互</text>
+    <text x="587" y="551" class="note">审批 · 表单 · 选单</text>
+    <text x="800" y="525">原生 Dot 客户端</text>
+    <text x="800" y="551" class="note">设备码登录 · 凭据锁</text>
+  </g>
+
+  <!-- Bottom: Proxy & Dot -->
+  <path class="line dashed" d="M373 570V636"/>
+  <path class="line" marker-start="url(#arrow)" d="M800 574V636"/>
+  <rect x="62" y="640" width="380" height="84" rx="2" fill="none" stroke="#a9977f" stroke-dasharray="6 5"/>
+  <rect x="492" y="640" width="406" height="84" rx="2" fill="#efe7dc" stroke="#c8baa6"/>
+  <path class="line dashed" d="M442 682H488"/>
+  <g text-anchor="middle">
+    <text x="252" y="675">网络代理（可选）</text>
+    <text x="252" y="702" class="note">HTTP / HTTPS / SOCKS5 · 密码掩码</text>
+    <text x="695" y="675" style="font-weight:500">已有 OpenAI Dot</text>
+    <text x="695" y="702" class="note">唯一对话上下文 · HTTPS + WebSocket</text>
+  </g>
+</svg>
