@@ -34,10 +34,18 @@ def parse_room(account, row):
     preview = row.get("messaging_room_preview")
     if not isinstance(preview, dict):
         raise ProtocolError()
-    members = tuple(RoomMember(ident(m.get("account_user_id")), bool(m.get("aeon_id")))
-                    for m in objects(preview.get("members")))
-    if (len(members) != 2 or len({m.user_id for m in members}) != 2
-            or sum(m.is_dot for m in members) != 1):
+    raw_members = objects(preview.get("members"))
+    seen = {}
+    for m in raw_members:
+        uid = m.get("account_user_id")
+        if not isinstance(uid, str) or not uid.strip() or not uid.isprintable() or len(uid) > 256:
+            raise ProtocolError()
+        is_dot = bool(m.get("aeon_id"))
+        if uid in seen and seen[uid] != is_dot:
+            raise ProtocolError()
+        seen[uid] = is_dot
+    members = tuple(RoomMember(uid, is_dot) for uid, is_dot in seen.items())
+    if len(members) != 2 or sum(m.is_dot for m in members) != 1:
         raise ProtocolError()
     name = row.get("display_name") or preview.get("name") or "Dot"
     if not isinstance(name, str):
@@ -134,7 +142,9 @@ class DotClient:
         token = await self.store.access(account)
         if self.guard:
             self.guard()
-        headers = {"Authorization": "Bearer " + token.access_token,
+        headers = {"Accept": "application/json",
+                   "User-Agent": "Codex Desktop",
+                   "Authorization": "Bearer " + token.access_token,
                    "ChatGPT-Account-Id": account.account_id,
                    "OAI-Product-Sku": "CODEX", "originator": "Codex Desktop"}
         try:
