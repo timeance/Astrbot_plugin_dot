@@ -57,7 +57,7 @@ def test_distribution(tree):
                                                        "python-socks[asyncio]>=2.5,<3"]
         for resource in ("app.js", "style.css"):
             assert resource in read("views/dot/index.html") and read("views/dot/" + resource)
-        for doc in ("USER_TEST.md", "docs/PROTOCOL_MATRIX.md", "docs/THIRD_PARTY.md"):
+        for doc in ("README.md", "README_EN.md", "USER_TEST.md", "docs/PROTOCOL_MATRIX.md", "docs/THIRD_PARTY.md"):
             assert read(doc).strip()
         assert "Apache License" in read("LICENSE")
         third = read("docs/THIRD_PARTY.md")
