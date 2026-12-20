@@ -153,6 +153,28 @@ test('device code is click-only and expires without network polling', async t =>
   assert.match(page.textContent, /过期/); assert.deepEqual(writes, [['device/start', {}]]);
 });
 
+test('device copy fallback reminds user and auto-polls every 30s until authorized', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'], now: Date.now() });
+  const { status, btn, bridge, writes, page } = await start({ status: { credential: 'missing', account: null, relay_enabled: false } });
+  let copied = false;
+  globalThis.document.body = { append() {}, remove() {} };
+  globalThis.document.execCommand = cmd => { copied = cmd === 'copy'; return true; };
+  bridge.reply = path => {
+    if (path === 'device/start') { status.device = 'pending'; return { state: 'pending', user_code: 'CODE99', expires_in: 90 }; }
+    status.device = 'authorized'; status.credential = 'ready'; status.account = '***123';
+    return { state: 'authorized' };
+  };
+  await btn('获取设备码').click();
+  await btn('复制').click();
+  assert.ok(copied);
+  assert.match(page.textContent, /已复制.*检查授权/);
+  t.mock.timers.tick(30100);
+  for (let i = 0; i < 10; i++) await Promise.resolve();
+  assert.deepEqual(writes, [['device/start', {}], ['device/poll', {}]]);
+  t.mock.timers.tick(60000);
+  assert.equal(writes.length, 2);
+});
+
 test('pairing clears command at review and binds only after human confirmation', async t => {
   t.mock.timers.enable({ apis: ['setTimeout'] });
   const { btn, modal, bridge, writes, data, submit, item, page } = await start({ status: { relay_enabled: false } });

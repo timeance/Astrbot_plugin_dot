@@ -213,7 +213,7 @@ async def test_webui_login_select_enable_disable(plugin, network, config):
     plugin.frames = frames
     network.responses.extend([{"user_code": "SHORT", "device_auth_id": "hidden"},
                               {"authorization_code": "a", "code_verifier": "b"}, tokens(),
-                              rooms(), rooms(), {"items": []}, {"items": []},
+                              rooms(), rooms(), rooms(), {"items": []}, {"items": []},
                               {"websocket_url": "wss://ws.chatgpt.com/p1/ws/user/u"}])
 
     async def post(path, **data):
@@ -224,7 +224,7 @@ async def test_webui_login_select_enable_disable(plugin, network, config):
     assert (await post("device/start"))["user_code"] == "SHORT"
     now[0] += 10
     assert (await post("device/poll"))["state"] == "authorized"
-    assert not plugin.enabled and not plugin.db.binding()
+    assert not plugin.enabled and plugin.db.binding() == ("a", "w", "r", "dot")
     await post("select", room_id="r")
     assert not plugin.tasks
     await post("relay", relay_enabled=True)

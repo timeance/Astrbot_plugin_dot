@@ -219,6 +219,19 @@ class Management:
         if endpoint == "device/poll":
             result = await p.login.poll()
             if result["state"] == "authorized":
+                if not p.db.binding():
+                    try:
+                        rooms = await DotClient(p.store).list_rooms()
+                        if rooms:
+                            first = rooms[0]
+                            binding = (first.account.account_id, first.account.workspace_id,
+                                       first.room_id, first.dot_id)
+                            with p.db.transaction() as db:
+                                db.execute("INSERT OR REPLACE INTO account_bindings VALUES(1,?,?,?,?)", binding)
+                                p.db.put("room_name", first.name)
+                            result = {**result, "room_id": first.room_id, "room_name": first.name}
+                    except DotError:
+                        pass
                 p.resume()
             return 200, result
         client = DotClient(p.store)

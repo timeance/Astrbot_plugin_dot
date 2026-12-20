@@ -56,7 +56,7 @@ const results = { manual: '附件暂不可用，仍需人工处理', sent_called
 
 export function mount(bridge) {
   const page = document.getElementById('page'), dialog = document.getElementById('review');
-  let tab = 0, busy = false, dirty = false, forbidden = false, timer, device, pairing, theme = 'dark';
+  let tab = 0, busy = false, dirty = false, forbidden = false, timer, pollTimer, device, pairing, theme = 'dark';
   let status, channels, inbox, interactions, events, offset, notice = '', failure = false;
   let filterChannel = '', filterState = '';
   const now = () => (Date.now() - offset) / 1000;
@@ -77,6 +77,7 @@ export function mount(bridge) {
   function refuse() {
     forbidden = true;
     clearTimeout(timer);
+    clearTimeout(pollTimer);
     close();
     status = channels = inbox = interactions = events = device = pairing = null;
     page.replaceChildren(text('无权访问此页面。'), button('返回', () => history.back()));
@@ -118,8 +119,10 @@ export function mount(bridge) {
         } catch (err) {
           if (denied(err)) throw err;
           failure = true;
-          notice = /save_conflict|409/.test(String(err?.message ?? err)) ? '保存冲突，请核对实际生效值。' :
-            '操作未确认，请核对实际状态。投递结果不明时请先检查聊天记录。';
+          const code = err?.response?.data?.error || err?.data?.error || '';
+          const tag = /^[a-z0-9_]+$/i.test(code) ? `（${code}）` : '';
+          notice = /save_conflict|409/.test(String(err?.message ?? err)) && !tag ? '保存冲突，请核对实际生效值。' :
+            `操作未确认${tag}，请核对实际状态。投递结果不明时请先检查聊天记录。`;
         }
       }
       await load();
@@ -128,6 +131,7 @@ export function mount(bridge) {
     } catch (err) {
       if (denied(err)) return refuse();
       clearTimeout(timer);
+      clearTimeout(pollTimer);
       device = pairing = null;
       const message = saved ? '操作已提交，未能读取最新状态。请刷新核对。' : '无法读取实际状态，请检查连接。';
       page.replaceChildren(text(message), button('重新加载', refresh));
@@ -174,11 +178,36 @@ export function mount(bridge) {
       return report ? report(result) : '操作完成';
     }, null, '确认');
   }
-  function copy(value) {
-    const feedback = text('');
-    return line(node('output', value), button('复制', async () => {
-      try { await navigator.clipboard.writeText(value); feedback.textContent = '已复制'; }
-      catch { feedback.textContent = '请手动复制'; }
+  function copy(value, done = '已复制') {
+    const out = node('output', value), feedback = text('');
+    async function write() {
+      try {
+        if (navigator?.clipboard?.writeText) { await navigator.clipboard.writeText(value); return true; }
+      } catch {}
+      try {
+        if (document.body && typeof document.execCommand === 'function') {
+          const area = node('textarea');
+          area.value = value;
+          area.readOnly = true;
+          area.style = 'position:fixed;top:-9999px;left:-9999px;opacity:0';
+          document.body.append(area);
+          area.focus?.();
+          area.select?.();
+          area.setSelectionRange?.(0, value.length);
+          const ok = document.execCommand('copy');
+          try { area.remove?.(); } catch {}
+          if (ok) return true;
+        }
+      } catch {}
+      return false;
+    }
+    return line(out, button('复制', async () => {
+      if (await write()) { feedback.textContent = done; return; }
+      try {
+        const range = document.createRange?.(), sel = window.getSelection?.();
+        if (range && sel) { range.selectNodeContents(out); sel.removeAllRanges(); sel.addRange(range); }
+      } catch {}
+      feedback.textContent = '请按 Ctrl+C 复制，完成后点击「检查授权」';
     }), feedback);
   }
   function account(panel) {
@@ -220,7 +249,8 @@ export function mount(bridge) {
         const url = 'https://auth.openai.com/codex/device';
         const link = node('a', url);
         link.href = url; link.target = '_blank'; link.rel = 'noreferrer noopener';
-        identity.append(copy(device.code), text('有效至 ' + date(device.until / 1000)), link);
+        identity.append(copy(device.code, '已复制，完成授权后请点「检查授权」（每 30 秒自动检查）'),
+          text('有效至 ' + date(device.until / 1000) + ' · 超时自动停止检查'), link);
       }
       if (s.device === 'pending') identity.append(line(button('检查授权', () => run(async () => {
         const result = await post('device/poll');
@@ -479,17 +509,29 @@ export function mount(bridge) {
     [account, channelPage, inboxPage][tab](panels[tab]);
     page.replaceChildren(header, nav, message, ...panels);
     clearTimeout(timer);
+    clearTimeout(pollTimer);
     const deadlines = [channels?.challenge, ...(interactions?.items || []), ...(inbox?.items || [])]
       .filter(row => row && row.expires > now()).map(row => row.expires * 1000 + offset);
     if (device) deadlines.push(device.until);
     if (deadlines.length) timer = setTimeout(() => {
+      clearTimeout(pollTimer);
       if (device && Date.now() >= device.until) {
-        device = null; status.device = 'expired'; notice = '设备码已过期，请重新申请。';
+        device = null; status.device = 'expired'; notice = '设备码已过期，已自动停止检查，请重新申请。';
       }
       if (pairing && pairing.expires <= now()) pairing = null;
       if (!busy) render();
       else page.querySelectorAll('output').forEach(el => el.remove());
     }, Math.max(0, deadlines.reduce((a, b) => Math.min(a, b), Date.now() + 2147483646) - Date.now() + 1));
+    if (s.device === 'pending' && device && device.until - Date.now() > 30000 && !forbidden) {
+      pollTimer = setTimeout(() => {
+        if (!busy && !forbidden && !dialog.open && device && Date.now() < device.until && status?.device === 'pending') {
+          run(async () => {
+            const result = await post('device/poll');
+            return result.state === 'pending' ? '仍在等待授权（每 30 秒自动检查）' : '请核对账号状态';
+          });
+        }
+      }, 30000);
+    }
   }
   return refresh();
 }
