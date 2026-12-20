@@ -53,7 +53,7 @@ def test_distribution(tree):
 
         meta = yaml.safe_load(read("metadata.yaml"))
         assert meta["name"] == NAME and meta["version"] == VERSION
-        assert meta["views"] == [dict(name="dot", title="Dot", target="plugin_page")]
+        assert meta["views"] == [dict(name="dot", title="Openai Dot", target="plugin_page")]
         schema = json.loads(read("_conf_schema.json"))
         assert set(schema) == {"relay_enabled"} and schema["relay_enabled"]["default"] is False
         assert schema["relay_enabled"]["type"] == "bool"
