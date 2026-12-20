@@ -130,7 +130,7 @@ async def test_t04_order_conflict_and_reordered_plugins(app):
     peers = [(priority, "dot"), (10000, "equal"), (9000, "high"), (1, "low")]
     seen.clear()
     accept(app, "second")
-    await dispatch(qq("*zar   第一行\n  第二行  ", "12"), peers)
+    await dispatch(qq("/dot   第一行\n  第二行  ", "12"), peers)
     assert not seen and app.net.calls[-1][2]["json"]["content"]["text"] == "  第一行\n  第二行  "
     for text in ("*签到", "*dotx"):
         await dispatch(qq(text), peers)

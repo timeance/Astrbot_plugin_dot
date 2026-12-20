@@ -55,7 +55,7 @@ UPDATE pairing_challenges SET state='cancelled';
 V3 = """
 ALTER TABLE channel_bindings ADD COLUMN adapter TEXT NOT NULL DEFAULT 'weixin_oc';
 ALTER TABLE channel_bindings ADD COLUMN mode TEXT NOT NULL DEFAULT 'direct';
-ALTER TABLE channel_bindings ADD COLUMN prefixes TEXT NOT NULL DEFAULT '["*dot","*zar"]';
+ALTER TABLE channel_bindings ADD COLUMN prefixes TEXT NOT NULL DEFAULT '["*dot","/dot"]';
 ALTER TABLE channel_bindings ADD COLUMN sync_mode TEXT NOT NULL DEFAULT 'inherit';
 ALTER TABLE channel_bindings ADD COLUMN label_self INTEGER NOT NULL DEFAULT 1;
 ALTER TABLE channel_bindings ADD COLUMN catchup_hours INTEGER NOT NULL DEFAULT 24;

@@ -40,13 +40,13 @@
 
 | 路径 | 依据、实测边界与限制 | 离线复现 |
 |---|---|---|
-| `routing/channels.py`、`main.on_private` | A/S。微信、飞书默认直通；QQ 默认 `*dot`、`*zar`，只去掉完整前缀和一个空白字符。QQ 仅接受唯一可核验的反向 WebSocket 账号，依赖 `_wsr_api_clients`，多账号或字段不兼容时停止。前缀不控制出站 | T02–04：模拟 20000 和同级先注册者均已响应，`stop_event` 无法撤销；将其调到 9000 或同级后注册后，命中仅 Dot 响应，`*签到`、`*dotx` 走原流程。需用户核对宿主实际排序 |
+| `routing/channels.py`、`main.on_private` | A/S。微信、飞书默认直通；QQ 默认 `*dot`、`/dot`，只去掉完整前缀和一个空白字符。QQ 仅接受唯一可核验的反向 WebSocket 账号，依赖 `_wsr_api_clients`，多账号或字段不兼容时停止。前缀不控制出站 | T02–04：模拟 20000 和同级先注册者均已响应，`stop_event` 无法撤销；将其调到 9000 或同级后注册后，命中仅 Dot 响应，`*签到`、`*dotx` 走原流程。需用户核对宿主实际排序 |
 | `sync/relay.py`、SQLite v3 | S/H。扩至 full 前用旧策略对账，不回填。仅按成员、账号声明和作用域内请求/消息 ID 判源。缺失声明不推断外部本人。待核实项按原目标快照隔离，回查解除重叠后仅放行仍有权限的渠道；身份或映射冲突仅在 `inbox.reviews` 展示 ID 与复核结果，不自动转发。各渠道单独排队、限额、过期 | T05、T06、T08、T09a/b、T11、T14：双端并发、同文不同 ID、丢失回执、未知成员、卡住单端、不回显、审批提醒和状态过滤 |
 | `routing/media.py`、`DotClient.upload/download` | W/A/H。QQ `get_msg` 验证私聊、发送者、消息 ID 和附件类型数量。缺件停止；`attach` 60 秒一次。已有同绑定来源映射走 `reply_to.message_id`，宿主只返回布尔值时无法推断机器人下行平台消息 ID。只采用平台转写，不调用语音服务 | T10。原生 multipart `/messaging/rooms/{room}/files`；按 ID 取元数据，只从限定 HTTPS 主机下载，不带账号头、Cookie，不跟随重定向。合计最多 8 件、10 MiB；可通过适配器 `max_attachment_size`、`allowed_mime_types` 收紧（H，非保证存在的宿主字段）。检查文件签名或 UTF-8，不是恶意文件扫描。私有文件发送后删除，异常遗留 10 分钟后清理。QQ 非白名单资源、外部路径和未识别格式拒绝 |
 | 飞书 `lark` | A。仅 `p2p`，`open_id`、`chat_id`、`message_id` 全程字符串。始终投给原 `open_id` 私聊，由宿主按实例与 appid 查 `private_chat` 映射；插件不猜测 chat_id、不二次发送 | T10：模拟首次无映射且 open_id 失败，记 uncertain；已有映射时模拟适配器回退成功，记 sent_called。未执行真实飞书 SDK 或宿主回退逻辑 |
 | `dot/proxy.py`、`transport.py`、`live.py` | 用户新增。HTTPX `proxy=` 与 websockets `proxy=` 显式设置，空值直连。更改先构造新传输，再停旧代次、原子保存、换客户端并恢复。代理原值仅持久化到权限受限的 `private/proxy_url` 明文文件，状态只返回掩码。过滤插件任务的 httpcore SOCKS 认证调试跟踪 | `test_proxy_*`：HTTP、HTTPS、SOCKS5、SOCKS5H 参数、重启、写失败、运行中换代与脱敏。无真实握手、DNS、代理认证或连通性结论 |
 
-管理写入均沿用同源 Dashboard 管理员 POST JSON。`channels/update` 接受 `{"id":1,"settings":{"mode":"prefix","prefixes":["*dot","*zar"],"sync_mode":"inherit","label_self":true,"catchup_hours":24,"catchup_count":20,"retention_days":7}}`，设置项可部分更新；渠道出站可选 `inherit`、`assistant_only`、`full`。`sync` 接受 `{"sync_mode":"assistant_only"}` 或 `full`。`proxy` 接受 `{"proxy_url":""}` 或带显式主机和端口的代理。代理设置与清除见 U02、U09。
+管理写入均沿用同源 Dashboard 管理员 POST JSON。`channels/update` 接受 `{"id":1,"settings":{"mode":"prefix","prefixes":["*dot","/dot"],"sync_mode":"inherit","label_self":true,"catchup_hours":24,"catchup_count":20,"retention_days":7}}`，设置项可部分更新；渠道出站可选 `inherit`、`assistant_only`、`full`。`sync` 接受 `{"sync_mode":"assistant_only"}` 或 `full`。`proxy` 接受 `{"proxy_url":""}` 或带显式主机和端口的代理。代理设置与清除见 U02、U09。
 
 ## C3 结构化交互 · D1-B
 
